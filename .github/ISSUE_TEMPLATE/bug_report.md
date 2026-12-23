@@ -6,6 +6,13 @@ labels: bug
 assignees: ''
 ---
 
+## Privacy warning
+
+**Redact every real secret before opening this issue.** Replace tokens,
+passwords, private keys, DSNs, cookies, and credentials with clearly fake
+placeholder values such as `example-token` or `postgresql://user:password@localhost/db`.
+Never paste production `.env` values into GitHub.
+
 ## What happened?
 
 Describe the incorrect behavior.
@@ -13,7 +20,7 @@ Describe the incorrect behavior.
 ## Minimal files
 
 ```env
-# .env
+# .env — use fake placeholder values only
 ```
 
 ```text

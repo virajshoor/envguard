@@ -71,7 +71,8 @@ test('checks supported types', () => {
 });
 
 test('logs swallowed JSON and URL errors when DEBUG is set', () => {
-  const previous = process.env.DEBUG;
+  const previousDebug = process.env.DEBUG;
+  const previousEnvguardDebug = process.env.ENVGUARD_DEBUG;
   const logged = [];
   const originalError = console.error;
   console.error = (value) => {
@@ -79,6 +80,7 @@ test('logs swallowed JSON and URL errors when DEBUG is set', () => {
   };
 
   try {
+    delete process.env.ENVGUARD_DEBUG;
     delete process.env.DEBUG;
     assert.equal(isJson('{'), false);
     assert.equal(isUrl('not-a-url'), false);
@@ -92,10 +94,15 @@ test('logs swallowed JSON and URL errors when DEBUG is set', () => {
     assert.match(logged[1], /Invalid URL/);
   } finally {
     console.error = originalError;
-    if (previous === undefined) {
+    if (previousDebug === undefined) {
       delete process.env.DEBUG;
     } else {
-      process.env.DEBUG = previous;
+      process.env.DEBUG = previousDebug;
+    }
+    if (previousEnvguardDebug === undefined) {
+      delete process.env.ENVGUARD_DEBUG;
+    } else {
+      process.env.ENVGUARD_DEBUG = previousEnvguardDebug;
     }
   }
 });
@@ -266,8 +273,9 @@ STRIPE_SECRET_KEY=sk_test_123
   assert.equal(warnings.some((result) => result.reason === 'Production value looks like a test credential'), true);
 });
 
-test('prints machine-readable json without env values', () => {
+test('prints machine-readable json without env values', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'envguard-json-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const envPath = path.join(directory, '.env');
   const schemaPath = path.join(directory, '.env.schema');
   fs.writeFileSync(envPath, 'PORT=banana\n', 'utf8');
@@ -290,8 +298,9 @@ test('prints machine-readable json without env values', () => {
   assert.equal(Object.prototype.hasOwnProperty.call(output.results[0], 'value'), false);
 });
 
-test('prints json warning counts for secret checks', () => {
+test('prints json warning counts for secret checks', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'envguard-json-warn-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const envPath = path.join(directory, '.env');
   const schemaPath = path.join(directory, '.env.schema');
   fs.writeFileSync(envPath, 'NODE_ENV=production\nJWT_SECRET=abcdefghijklmnop\n', 'utf8');
@@ -312,11 +321,14 @@ test('prints json warning counts for secret checks', () => {
   assert.equal(result.status, 0);
   assert.equal(output.valid, true);
   assert.equal(output.summary.warnings, 1);
-  assert.equal(Object.prototype.hasOwnProperty.call(output.results.find((item) => item.key === 'JWT_SECRET'), 'value'), false);
+  const jwtWarning = output.results.find((item) => item.key === 'JWT_SECRET' && item.ruleKind === 'secret' && item.code === 'SECRET_JWT_SHORT');
+  assert.ok(jwtWarning);
+  assert.equal(Object.prototype.hasOwnProperty.call(jwtWarning, 'value'), false);
 });
 
-test('generates a schema from an existing env file', () => {
+test('generates a schema from an existing env file', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'envguard-init-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const envPath = path.join(directory, '.env.example');
   const schemaPath = path.join(directory, '.env.schema');
   fs.writeFileSync(envPath, [
@@ -345,8 +357,9 @@ test('generates a schema from an existing env file', () => {
   assert.match(schema, /AIRPORT:integer:required/);
 });
 
-test('generates preset schemas', () => {
+test('generates preset schemas', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'envguard-preset-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const schemaPath = path.join(directory, '.env.schema');
 
   execFileSync(process.execPath, [

@@ -4,12 +4,98 @@ All notable changes to envguard will be documented here.
 
 ## Unreleased
 
-- Added hand-written TypeScript declarations for the public `lib/index.js` API.
-- Added `c8` coverage reporting via `npm run test:coverage`.
-- Replaced syntax-only lint with ESLint (`eslint:recommended`) while keeping
-  `node --check`.
-- Added optional debug logging for swallowed parse errors (`DEBUG=1` or
-  `envguard --debug`).
+### Security
+
+- Fixed GitHub Action shell injection risk by passing inputs through step
+  environment variables, quoting shell expansions, and strictly validating
+  boolean inputs.
+- Made `envguard init` use atomic exclusive creation unless `--force` is passed,
+  removing the check-then-write overwrite race.
+- Redacted debug logging so runtime parser errors cannot disclose raw env or
+  secret values through properties such as Node's URL `input` field.
+- Corrected debug boolean parsing so `DEBUG=0`, `false`, `off`, `no`, and empty
+  values do not enable diagnostics; added `ENVGUARD_DEBUG` with precedence.
+- Sanitized terminal control characters in human-readable output and workflow
+  annotations so schema text cannot inject terminal escapes.
+- Kept env values out of every reporter format by centralizing result sanitization.
+
+### Parser and schema language
+
+- Hardened dotenv parsing for BOMs, export whitespace, quoted and multiline
+  values, inline comments, malformed assignments, duplicate keys, trailing
+  garbage, unclosed quotes, and accurate line numbers.
+- Reworked schema storage to avoid prototype/special-key bypasses and moved
+  conditional metadata to a collision-free symbol channel.
+- Added strict schema diagnostics with structured parse metadata and safe
+  escaped-colon handling.
+- Added schema cloning, serialization, validation, condition inspection, and
+  valid-key helper APIs.
+- Added `min-length`, `max-length`, and `sensitive` modifiers.
+- Added `@require-if-present`, `@mutually-exclusive`, and `@require-one-of`
+  conditional rules.
+- Added eager type/default validation and deterministic handling of stateful
+  regular expressions.
+
+### Validator and types
+
+- Added `uri` (with scheme constraints), `hostname`/`host`, `ip`, `uuid`,
+  `duration`, `semver`, `base64`, and `hex` types.
+- Added `json(object)` and `json(array)` constraints.
+- Added stable machine-readable result codes and rule-kind metadata.
+- Added validation options for strict-mode exceptions, empty-schema warnings,
+  value omission at the source, and default resolution.
+- Added high-level `check`, `checkFiles`, and `resolveEnv` programmatic APIs.
+- Improved numeric, email, URL, port, boolean, range, enum, conditional, and
+  special-key validation edge cases.
+
+### Presets and secret hygiene
+
+- Updated database presets to use URI types so real PostgreSQL, MySQL, MongoDB,
+  SQLite, Prisma, Redis, and related connection strings validate correctly.
+- Added `redis`, `aws`, `supabase`, and `openai` presets plus machine-readable
+  preset descriptions.
+- Expanded local secret hygiene warnings for low-entropy values, plaintext
+  private keys, production test credentials, insecure production HTTP endpoints,
+  localhost production endpoints, empty sensitive keys, and schema-sensitive
+  custom keys.
+- Added stable machine-readable secret warning codes and reduced overlapping or
+  false-positive warnings.
+
+### Reporter and CLI
+
+- Added `lib/reporter.js` public helpers for summaries, sanitization, JSON,
+  compact output, GitHub annotations, terminal sanitization, color control,
+  failure-only output, width-aware tables, and deterministic empty output.
+- Added `lib/generator.js` with reusable schema generation and richer type
+  inference for UUIDs, IPs, URIs, ports, emails, URLs, booleans, numbers, and
+  JSON.
+- Added `lib/cli.js` with injectable stdio/cwd/env for fast in-process tests;
+  `bin/envguard.js` is now a thin executable delegate.
+- Added `--version`, `--force`, `--format`, `--quiet`, `--fail-on-warnings`,
+  `--no-color`, `--optional`, `presets`, `validate-schema`, and `diff`.
+- Added structured JSON operational-error envelopes and JSON success output for
+  `init`.
+- Added close-match suggestions for unknown commands and preset names.
+- Added strict rejection of unsupported flags, empty option values, and extra
+  positional arguments.
+- Fixed warning counts in failure summaries and eliminated large-array spread
+  stack-overflow risks.
+
+### Tooling, action, and documentation
+
+- Added `format` and `fail-on-warnings` action inputs plus `valid` and
+  `failed-count` outputs.
+- Added package subpath exports for parser, validator, reporter, secrets,
+  presets, generator, and debug modules.
+- Made lint/syntax checks dynamically cover every JavaScript file in `bin`,
+  `lib`, and `test`.
+- Included all `lib` and `bin` files in coverage accounting.
+- Strengthened CI with enforced coverage, cross-platform smoke jobs, and an
+  installed-tarball consumer test.
+- Expanded TypeScript declarations and programmatic API documentation.
+- Documented schema regex trust boundaries, debug redaction guarantees, privacy
+  expectations, runtime/tooling version requirements, and contributor testing
+  guidelines.
 
 ## 1.3.0 - 2026-06-06
 

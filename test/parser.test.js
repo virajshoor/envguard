@@ -21,7 +21,8 @@ test('reports malformed regex flags with schema line context', () => {
 });
 
 test('logs the original regex error when DEBUG is set', () => {
-  const previous = process.env.DEBUG;
+  const previousDebug = process.env.DEBUG;
+  const previousEnvguardDebug = process.env.ENVGUARD_DEBUG;
   const logged = [];
   const originalError = console.error;
   console.error = (value) => {
@@ -29,6 +30,7 @@ test('logs the original regex error when DEBUG is set', () => {
   };
 
   try {
+    delete process.env.ENVGUARD_DEBUG;
     process.env.DEBUG = '1';
     assert.throws(
       () => parseSchemaContent('NODE_ENV:string:required:Environment:/prod/z'),
@@ -38,10 +40,15 @@ test('logs the original regex error when DEBUG is set', () => {
     assert.match(logged[0], /Invalid flags supplied to RegExp constructor/);
   } finally {
     console.error = originalError;
-    if (previous === undefined) {
+    if (previousDebug === undefined) {
       delete process.env.DEBUG;
     } else {
-      process.env.DEBUG = previous;
+      process.env.DEBUG = previousDebug;
+    }
+    if (previousEnvguardDebug === undefined) {
+      delete process.env.ENVGUARD_DEBUG;
+    } else {
+      process.env.ENVGUARD_DEBUG = previousEnvguardDebug;
     }
   }
 });

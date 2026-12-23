@@ -23,12 +23,14 @@ test('prints help output', () => {
   assert.match(result.stdout, /--debug/);
 });
 
-test('reports missing env and schema files', () => {
-  const missingEnv = runCli(['check', '--env', 'missing.env', '--schema', 'missing.schema']);
+test('reports missing env and schema files', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'envguard-cli-missing-schema-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+  const missingEnv = runCli(['check', '--env', 'missing.env', '--schema', 'missing.schema'], { cwd: directory });
   assert.equal(missingEnv.status, 1);
   assert.match(missingEnv.stderr, /Env file not found/);
 
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'envguard-cli-missing-schema-'));
   const envPath = path.join(directory, '.env');
   fs.writeFileSync(envPath, 'PORT=3000\n', 'utf8');
 
@@ -37,8 +39,9 @@ test('reports missing env and schema files', () => {
   assert.match(missingSchema.stderr, /Schema file not found/);
 });
 
-test('reports unknown presets', () => {
+test('reports unknown presets', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'envguard-cli-preset-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const result = runCli(['init', '--preset', 'unknown', '--schema', path.join(directory, '.env.schema')]);
 
   assert.equal(result.status, 1);
@@ -67,18 +70,22 @@ test('action metadata exposes the CLI secrets option', () => {
   assert.match(action, /args\+=\(--secrets\)/);
 });
 
-test('prints swallowed parse errors when --debug is set', () => {
+test('prints swallowed parse errors when --debug is set', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'envguard-cli-debug-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const envPath = path.join(directory, '.env');
   const schemaPath = path.join(directory, '.env.schema');
   fs.writeFileSync(envPath, 'DATABASE_URL=not-a-url\n', 'utf8');
   fs.writeFileSync(schemaPath, 'DATABASE_URL:url:required:Database URL\n', 'utf8');
 
+  const cleanEnv = { ...process.env, DEBUG: '' };
+  delete cleanEnv.ENVGUARD_DEBUG;
+
   const silent = runCli(['check', '--env', envPath, '--schema', schemaPath], {
-    env: { ...process.env, DEBUG: '' }
+    env: cleanEnv
   });
   const debug = runCli(['check', '--env', envPath, '--schema', schemaPath, '--debug'], {
-    env: { ...process.env, DEBUG: '' }
+    env: cleanEnv
   });
 
   assert.equal(silent.status, 1);

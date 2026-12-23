@@ -22,6 +22,22 @@ inputs:
     description: Run local secret hygiene checks and print warnings.
     required: false
     default: 'false'
+  format:
+    description: Output format for validation results (table, json, compact, or github). The json input takes precedence for backward compatibility.
+    required: false
+    default: ''
+  fail-on-warnings:
+    description: Exit non-zero when validation or secret hygiene warnings are present.
+    required: false
+    default: 'false'
+
+outputs:
+  valid:
+    description: Whether the validation command completed successfully.
+    value: ${{ steps.envguard.outputs.valid }}
+  failed-count:
+    description: Number of failing validation checks reported by envguard.
+    value: ${{ steps.envguard.outputs.failed-count }}
 
 runs:
   using: composite
@@ -31,20 +47,104 @@ runs:
       run: npm ci --omit=dev --prefix "$GITHUB_ACTION_PATH"
 
     - name: Run envguard
+      id: envguard
       shell: bash
+      env:
+        INPUT_ENV: ${{ inputs.env }}
+        INPUT_SCHEMA: ${{ inputs.schema }}
+        INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_JSON: ${{ inputs.json }}
+        INPUT_SECRETS: ${{ inputs.secrets }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_FAIL_ON_WARNINGS: ${{ inputs.fail-on-warnings }}
       run: |
-        args=(check --env "${{ inputs.env }}" --schema "${{ inputs.schema }}")
+        require_boolean() {
+          case "$2" in
+            true|false) ;;
+            *)
+              echo "::error::Input $1 must be exactly 'true' or 'false', got '$2'."
+              exit 1
+              ;;
+          esac
+        }
 
-        if [ "${{ inputs.strict }}" = "true" ]; then
+        require_boolean strict "$INPUT_STRICT"
+        require_boolean json "$INPUT_JSON"
+        require_boolean secrets "$INPUT_SECRETS"
+        require_boolean fail-on-warnings "$INPUT_FAIL_ON_WARNINGS"
+
+        args=(check --env "$INPUT_ENV" --schema "$INPUT_SCHEMA")
+        json_args=(check --env "$INPUT_ENV" --schema "$INPUT_SCHEMA" --format json)
+
+        if [ "$INPUT_STRICT" = "true" ]; then
           args+=(--strict)
+          json_args+=(--strict)
         fi
 
-        if [ "${{ inputs.json }}" = "true" ]; then
-          args+=(--json)
-        fi
-
-        if [ "${{ inputs.secrets }}" = "true" ]; then
+        if [ "$INPUT_SECRETS" = "true" ]; then
           args+=(--secrets)
+          json_args+=(--secrets)
         fi
 
-        node "$GITHUB_ACTION_PATH/bin/envguard.js" "${args[@]}"
+        if [ "$INPUT_FAIL_ON_WARNINGS" = "true" ]; then
+          args+=(--fail-on-warnings)
+          json_args+=(--fail-on-warnings)
+        fi
+
+        if [ "$INPUT_JSON" = "true" ]; then
+          args+=(--json)
+          is_json=true
+        elif [ -n "$INPUT_FORMAT" ]; then
+          case "$INPUT_FORMAT" in
+            table|compact|github)
+              args+=(--format "$INPUT_FORMAT")
+              is_json=false
+              ;;
+            json)
+              args+=(--format json)
+              is_json=true
+              ;;
+            *)
+              echo "::error::Input format must be one of table, json, compact, or github, got '$INPUT_FORMAT'."
+              exit 1
+              ;;
+          esac
+        else
+          is_json=false
+        fi
+
+        json_file="$(mktemp)"
+        trap 'rm -f "$json_file"' EXIT
+
+        set +e
+        if [ "$is_json" = "true" ]; then
+          node "$GITHUB_ACTION_PATH/bin/envguard.js" "${args[@]}" > "$json_file"
+          status=$?
+          cat "$json_file"
+        else
+          node "$GITHUB_ACTION_PATH/bin/envguard.js" "${args[@]}"
+          status=$?
+          node "$GITHUB_ACTION_PATH/bin/envguard.js" "${json_args[@]}" > "$json_file" 2>/dev/null
+        fi
+        set -e
+
+        node - "$json_file" "$status" <<'NODE' >> "$GITHUB_OUTPUT"
+        const fs = require('node:fs');
+        const [file, status] = process.argv.slice(2);
+        let failedCount = 0;
+        let valid = status === '0';
+        try {
+          const payload = JSON.parse(fs.readFileSync(file, 'utf8'));
+          if (payload && payload.summary && Number.isInteger(payload.summary.failed)) {
+            failedCount = payload.summary.failed;
+          }
+          if (payload && typeof payload.valid === 'boolean') {
+            valid = status === '0' && payload.valid;
+          }
+        } catch (_error) {
+          failedCount = 0;
+        }
+        process.stdout.write(`valid=${valid}\nfailed-count=${failedCount}\n`);
+        NODE
+
+        exit "$status"
