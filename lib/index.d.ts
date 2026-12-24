@@ -231,6 +231,7 @@ export interface FormatOptions {
   maxColumnWidth?: number;
   pretty?: boolean;
   env?: Record<string, string | undefined>;
+  stream?: { isTTY?: boolean };
   failOnWarnings?: boolean;
 }
 

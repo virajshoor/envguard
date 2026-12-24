@@ -20,9 +20,8 @@ envguard is designed to validate without network access:
 - No provider API calls.
 - No env values in JSON, table, compact, or GitHub annotation output.
 
-The GitHub Action has a distinct install boundary: it may run `npm ci` to install
-the action's declared runtime dependency, but validation itself remains local and
-offline after installation.
+Because envguard has zero runtime dependencies, the GitHub Action executes
+directly with Node.js without running `npm ci` or making any network requests.
 
 Secret hygiene checks are local string-pattern and entropy heuristics. They are
 useful guardrails, not a substitute for a dedicated secret scanner, secret

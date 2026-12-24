@@ -16,6 +16,7 @@
 [![npm downloads](https://img.shields.io/npm/dm/@virajshoor/envguard.svg?logo=npm)](https://www.npmjs.com/package/@virajshoor/envguard)
 [![license](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%3E%3D18.3-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
+[![dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
 [![offline](https://img.shields.io/badge/offline-first-success.svg)](#privacy--offline-first)
 
 </div>
@@ -64,6 +65,9 @@ FAIL   | ADMIN_EMAIL  | email  | no       | Expected a valid email address
 - **Privacy-first output** — result objects printed by the reporter never
   include env values, terminal control characters are sanitized, and debug logs
   redact parser internals that can contain input values.
+- **Zero runtime dependencies** — uses only the Node.js standard library,
+  so validation and the GitHub Action run with no network calls once the
+  package/action and Node.js are available.
 - **Offline validation** — no telemetry, update checks, analytics, provider API
   calls, or network validation.
 
@@ -671,12 +675,9 @@ Boolean inputs must be exactly `true` or `false`; invalid values fail fast.
 Inputs are passed to the shell through environment variables rather than being
 interpolated into Bash source.
 
-The action's install step runs `npm ci` inside the action directory so its one
-runtime dependency is present. That install boundary is separate from validation:
-after installation, envguard performs validation locally and does not make
-network requests, telemetry calls, update checks, or provider API calls. For a
-fully offline runner, vendor/cache npm dependencies according to your runner
-policy.
+Because `envguard` has **zero runtime dependencies**, the GitHub Action runs
+directly against Node.js with no `npm ci` install step — completely offline
+and air-gapped out of the box.
 
 ## Privacy & offline-first
 

@@ -42,10 +42,6 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Install envguard dependencies
-      shell: bash
-      run: npm ci --omit=dev --prefix "$GITHUB_ACTION_PATH"
-
     - name: Run envguard
       id: envguard
       shell: bash
@@ -74,35 +70,31 @@ runs:
         require_boolean fail-on-warnings "$INPUT_FAIL_ON_WARNINGS"
 
         args=(check --env "$INPUT_ENV" --schema "$INPUT_SCHEMA")
-        json_args=(check --env "$INPUT_ENV" --schema "$INPUT_SCHEMA" --format json)
 
         if [ "$INPUT_STRICT" = "true" ]; then
           args+=(--strict)
-          json_args+=(--strict)
         fi
 
         if [ "$INPUT_SECRETS" = "true" ]; then
           args+=(--secrets)
-          json_args+=(--secrets)
         fi
 
         if [ "$INPUT_FAIL_ON_WARNINGS" = "true" ]; then
           args+=(--fail-on-warnings)
-          json_args+=(--fail-on-warnings)
         fi
 
         if [ "$INPUT_JSON" = "true" ]; then
           args+=(--json)
-          is_json=true
+          format="json"
         elif [ -n "$INPUT_FORMAT" ]; then
           case "$INPUT_FORMAT" in
             table|compact|github)
               args+=(--format "$INPUT_FORMAT")
-              is_json=false
+              format="$INPUT_FORMAT"
               ;;
             json)
               args+=(--format json)
-              is_json=true
+              format="json"
               ;;
             *)
               echo "::error::Input format must be one of table, json, compact, or github, got '$INPUT_FORMAT'."
@@ -110,41 +102,79 @@ runs:
               ;;
           esac
         else
-          is_json=false
+          format="table"
         fi
 
-        json_file="$(mktemp)"
-        trap 'rm -f "$json_file"' EXIT
-
+        # Single-pass execution: parse/validate once, print the requested format,
+        # and emit valid + failed-count outputs from the exact same check result.
         set +e
-        if [ "$is_json" = "true" ]; then
-          node "$GITHUB_ACTION_PATH/bin/envguard.js" "${args[@]}" > "$json_file"
-          status=$?
-          cat "$json_file"
-        else
-          node "$GITHUB_ACTION_PATH/bin/envguard.js" "${args[@]}"
-          status=$?
-          node "$GITHUB_ACTION_PATH/bin/envguard.js" "${json_args[@]}" > "$json_file" 2>/dev/null
-        fi
-        set -e
-
-        node - "$json_file" "$status" <<'NODE' >> "$GITHUB_OUTPUT"
+        node - "$GITHUB_ACTION_PATH" "$format" "$GITHUB_OUTPUT" "${args[@]}" <<'NODE'
         const fs = require('node:fs');
-        const [file, status] = process.argv.slice(2);
-        let failedCount = 0;
-        let valid = status === '0';
+        const path = require('node:path');
+        const [actionPath, format, githubOutput, ...cliArgs] = process.argv.slice(2);
+        const { runCli } = require(path.join(actionPath, 'lib', 'cli'));
+        const {
+          formatResults,
+          formatSummary,
+          formatCompact,
+          formatGithubAnnotations
+        } = require(path.join(actionPath, 'lib', 'reporter'));
+
+        const jsonArgs = cliArgs.filter((arg, index, list) => {
+          if (arg === '--json') return false;
+          if (arg === '--format') return false;
+          if (index > 0 && list[index - 1] === '--format') return false;
+          return true;
+        });
+        jsonArgs.push('--json');
+
+        const captured = [];
+        const stderrChunks = [];
+        const status = runCli(jsonArgs, {
+          stdout: captured,
+          stderr: stderrChunks,
+          cwd: process.cwd(),
+          env: process.env
+        });
+        const rawJson = captured.join('');
+        let payload = null;
         try {
-          const payload = JSON.parse(fs.readFileSync(file, 'utf8'));
-          if (payload && payload.summary && Number.isInteger(payload.summary.failed)) {
-            failedCount = payload.summary.failed;
-          }
-          if (payload && typeof payload.valid === 'boolean') {
-            valid = status === '0' && payload.valid;
-          }
+          payload = JSON.parse(rawJson);
         } catch (_error) {
-          failedCount = 0;
+          payload = null;
         }
-        process.stdout.write(`valid=${valid}\nfailed-count=${failedCount}\n`);
+
+        if (format === 'json') {
+          if (rawJson) process.stdout.write(rawJson);
+          if (stderrChunks.length) process.stderr.write(stderrChunks.join(''));
+        } else if (payload && payload.error) {
+          process.stderr.write(`${payload.error.message}\n`);
+        } else if (payload && Array.isArray(payload.results)) {
+          const failOnWarnings = cliArgs.includes('--fail-on-warnings');
+          if (format === 'compact') {
+            process.stdout.write(`${formatCompact(payload.results)}\n`);
+          } else if (format === 'github') {
+            const ann = formatGithubAnnotations(payload.results);
+            if (ann) process.stdout.write(`${ann}\n`);
+          } else {
+            process.stdout.write(`${formatResults(payload.results)}\n`);
+          }
+          process.stdout.write(`${formatSummary(payload.results, { failOnWarnings })}\n`);
+        } else {
+          if (rawJson) process.stdout.write(rawJson);
+          if (stderrChunks.length) process.stderr.write(stderrChunks.join(''));
+        }
+
+        const failedCount = payload && payload.summary && Number.isInteger(payload.summary.failed)
+          ? payload.summary.failed
+          : 0;
+        const valid = status === 0 && Boolean(payload && payload.valid === true);
+        if (githubOutput) {
+          fs.appendFileSync(githubOutput, `valid=${valid}\nfailed-count=${failedCount}\n`, 'utf8');
+        }
+        process.exitCode = status;
         NODE
+        status=$?
+        set -e
 
         exit "$status"

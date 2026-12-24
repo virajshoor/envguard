@@ -35,7 +35,7 @@ Useful verification commands:
 
 ```bash
 npm test              # Node test runner
-npm run test:coverage # c8 coverage; untested lib/bin files are included
+npm run test:coverage # built-in Node.js coverage with enforced 95%/90%/95% thresholds
 npm run lint          # ESLint plus node --check for every JS file
 npm run smoke         # bundled example validation
 npm run pack:dry      # inspect npm package contents

@@ -226,6 +226,7 @@ test('action.yml executes safely across pass, validation failure, warning-policy
   }
   const runBlockMatch = actionYaml.match(/run:\s*\|\n([\s\S]+)$/);
   assert.ok(runBlockMatch, 'Expected composite action run block');
+  assert.equal(actionYaml.includes('npm ci'), false, 'Zero-dependency action must not run npm ci');
   const bashScript = runBlockMatch[1].replace(/^ {8}/gm, '');
   assert.equal(/\$\{\{\s*inputs\./.test(bashScript), false, 'Bash script must not directly interpolate inputs');
 

@@ -83,6 +83,9 @@ test('TypeScript declaration file declares every runtime export accurately and r
     assert.equal(Object.prototype.hasOwnProperty.call(envguard, key), true, `Declared export "${key}" is missing at runtime`);
   }
 
+  const pkg = require('../package.json');
+  assert.equal(pkg.dependencies, undefined, 'envguard must have zero runtime dependencies');
+
   // Self-referencing package subpath imports (Node >= 18)
   const subpaths = [
     '@virajshoor/envguard',
@@ -127,7 +130,7 @@ test('TypeScript consumer compiles cleanly with --strict --module node16 when ts
     'const report = check(env, schema, { strict: true, failOnWarnings: true });',
     'const kind = report.results[0]?.ruleKind;',
     'const json = formatJson(report.results, { failOnWarnings: true });',
-    'const table = formatResults(report.results, { env: { NO_COLOR: "1" }, color: false });',
+    'const table = formatResults(report.results, { env: { NO_COLOR: "1" }, stream: { isTTY: true }, color: false });',
     'const spec = parseTypeSpec("integer(1,5)");',
     '// @ts-expect-error args is readonly',
     'spec.args.push("6");',

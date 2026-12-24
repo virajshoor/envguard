@@ -2,6 +2,21 @@
 
 All notable changes to envguard will be documented here.
 
+## 1.5.0 - 2026-12-24
+
+- Replaced `chalk` with a built-in zero-dependency ANSI color helper
+  (`lib/ansi.js`) supporting `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and TTY
+  detection, making `@virajshoor/envguard` a **zero-runtime-dependency** package.
+- Removed the `npm ci --omit=dev` step from `action.yml` so the GitHub Action
+  runs immediately and completely offline with zero network calls.
+- Tightened OSC escape stripping in `lib/reporter.js` so separate OSC sequences
+  on the same line preserve intermediate text without backtracking.
+- Propagated `--no-color` globally across all CLI commands/errors and added
+  injected `stream` color detection (`FORCE_COLOR`, `NO_COLOR`, TTY), sanitized
+  created-path output, and single-pass GitHub Action execution.
+- Replaced `c8` devDependency with built-in Node.js coverage enforcement so
+  clean `npm ci` runs with zero deprecation warnings and zero vulnerabilities.
+
 ## 1.4.0 - 2026-12-24
 
 ### Security

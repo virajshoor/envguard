@@ -61,7 +61,33 @@ test('sanitizeTerminalText neutralizes ANSI CSI/OSC escapes, control chars, and 
   assert.equal(sanitizeTerminalText('\x1b]0;title\x1b\\'), '');
   assert.equal(sanitizeTerminalText('\x1b]0;title\x07\x1b]unclosed'), 'unclosed');
   assert.equal(sanitizeTerminalText('\x1b]'.repeat(1000)), '');
+  assert.equal(sanitizeTerminalText('\x1b]0;a\x1b\\KEEP\x1b]0;b\x07'), 'KEEP');
   assert.equal(sanitizeTerminalText(null), '');
+});
+
+test('built-in zero-dependency ANSI painter respects color, NO_COLOR, FORCE_COLOR, TERM=dumb, and TTY', () => {
+  const { COLOR_PAINTER, NO_COLOR_PAINTER, supportsColor, createPainter } = require('../lib/ansi');
+
+  assert.equal(COLOR_PAINTER.red('err'), '\x1b[31merr\x1b[39m');
+  assert.equal(COLOR_PAINTER.green('ok'), '\x1b[32mok\x1b[39m');
+  assert.equal(COLOR_PAINTER.yellow('warn'), '\x1b[33mwarn\x1b[39m');
+  assert.equal(COLOR_PAINTER.gray('hint'), '\x1b[90mhint\x1b[39m');
+  assert.equal(COLOR_PAINTER.bold('head'), '\x1b[1mhead\x1b[22m');
+  assert.equal(NO_COLOR_PAINTER.red('err'), 'err');
+
+  assert.equal(supportsColor({ NO_COLOR: '' }, { isTTY: true }), false);
+  assert.equal(supportsColor({ FORCE_COLOR: '1' }, { isTTY: false }), true);
+  assert.equal(supportsColor({ FORCE_COLOR: '0' }, { isTTY: true }), false);
+  assert.equal(supportsColor({ FORCE_COLOR: 'false' }, { isTTY: true }), false);
+  assert.equal(supportsColor({ TERM: 'dumb' }, { isTTY: true }), false);
+  assert.equal(supportsColor({}, { isTTY: true }), true);
+  assert.equal(supportsColor({}, { isTTY: false }), false);
+  assert.equal(supportsColor(null, { isTTY: true }), true);
+
+  assert.equal(createPainter({ color: true }), COLOR_PAINTER);
+  assert.equal(createPainter({ color: false }), NO_COLOR_PAINTER);
+  assert.equal(createPainter({ env: { FORCE_COLOR: '1' }, stream: { isTTY: false } }), COLOR_PAINTER);
+  assert.equal(createPainter({ env: { NO_COLOR: '1' }, stream: { isTTY: true } }), NO_COLOR_PAINTER);
 });
 
 test('formatJson and formatJsonError produce valid structured JSON envelopes', () => {
