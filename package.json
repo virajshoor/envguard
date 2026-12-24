@@ -1,6 +1,6 @@
 {
   "name": "@virajshoor/envguard",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Validate .env files against a typed .env.schema before bad config breaks your deploy.",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

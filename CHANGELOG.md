@@ -2,7 +2,7 @@
 
 All notable changes to envguard will be documented here.
 
-## Unreleased
+## 1.4.0 - 2026-12-24
 
 ### Security
 
