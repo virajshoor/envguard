@@ -218,7 +218,7 @@ test('init creates atomically, rejects dangling symlinks, supports --force, --js
 
 test('action.yml executes safely across pass, validation failure, warning-policy failure, and invalid inputs (BUG-01, F092, F093)', (t) => {
   const actionPath = path.join(__dirname, '..', 'action.yml');
-  const actionYaml = fs.readFileSync(actionPath, 'utf8');
+  const actionYaml = fs.readFileSync(actionPath, 'utf8').replace(/\r\n/g, '\n');
 
   // Verify env mappings exist and no direct ${{ inputs.* }} interpolation appears inside the Bash run script
   for (const key of ['INPUT_ENV', 'INPUT_SCHEMA', 'INPUT_STRICT', 'INPUT_JSON', 'INPUT_SECRETS', 'INPUT_FORMAT', 'INPUT_FAIL_ON_WARNINGS']) {
@@ -229,6 +229,10 @@ test('action.yml executes safely across pass, validation failure, warning-policy
   assert.equal(actionYaml.includes('npm ci'), false, 'Zero-dependency action must not run npm ci');
   const bashScript = runBlockMatch[1].replace(/^ {8}/gm, '');
   assert.equal(/\$\{\{\s*inputs\./.test(bashScript), false, 'Bash script must not directly interpolate inputs');
+
+  const bashCmd = process.platform === 'win32'
+    ? (['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'].find((p) => fs.existsSync(p)) || 'bash')
+    : 'bash';
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'envguard-action-exec-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -242,7 +246,7 @@ test('action.yml executes safely across pass, validation failure, warning-policy
 
   const runAction = (overrides) => {
     fs.writeFileSync(ghOutput, '', 'utf8');
-    const result = spawnSync('bash', ['-euo', 'pipefail', '-c', bashScript], {
+    const result = spawnSync(bashCmd, ['-euo', 'pipefail', '-c', bashScript], {
       cwd: dir,
       encoding: 'utf8',
       env: {

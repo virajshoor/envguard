@@ -90,3 +90,100 @@ test('handles null/invalid env inputs gracefully', () => {
   assert.deepEqual(secretWarnings(null), []);
   assert.deepEqual(secretWarnings([]), []);
 });
+
+const LIVE_CREDENTIALS = [
+  ['stripe secret key', `sk_live_${'A1'.repeat(12)}`],
+  ['stripe restricted key', `rk_live_${'B2'.repeat(12)}`],
+  ['AWS access key', 'AKIA1234567890ABCDEF'],
+  ['AWS temporary access key', 'ASIA1234567890ABCDEF'],
+  ['GitHub personal access token', `ghp_${'c3'.repeat(18)}`],
+  ['GitHub fine-grained token', `github_pat_${'d4_'.repeat(9)}`],
+  ['GitHub OAuth token', `gho_${'e5'.repeat(18)}`],
+  ['Slack bot token', 'xoxb-1234567890-abcdefghij'],
+  ['Slack user token', 'xoxp-1234567890-abcdefghij'],
+  ['Google API key', `AIza${'f6G-'.repeat(8)}h7H`],
+  ['SendGrid API key', `SG.${'i8'.repeat(9)}.${'j9'.repeat(9)}`]
+];
+
+function liveWarnings(env, options) {
+  return secretWarnings(env, options).filter((warning) => warning.code === 'SECRET_LIVE_IN_DEV');
+}
+
+test('detects every live credential provider pattern in every development environment indicator', () => {
+  for (const [label, credential] of LIVE_CREDENTIALS) {
+    for (const nodeEnv of ['development', 'dev', 'local', 'test']) {
+      const warnings = liveWarnings({ NODE_ENV: nodeEnv, SERVICE_CREDENTIAL: credential });
+      assert.equal(warnings.length, 1, `${label} in NODE_ENV=${nodeEnv}`);
+      assert.equal(warnings[0].pass, true);
+      assert.equal(warnings[0].severity, 'warning');
+      assert.equal(warnings[0].value, undefined);
+      assert.equal(warnings[0].reason.includes(credential), false, `${label} leaked in warning reason`);
+    }
+
+    for (const indicator of ['APP_ENV', 'ENV']) {
+      const warnings = liveWarnings({ [indicator]: 'development', SERVICE_CREDENTIAL: credential });
+      assert.equal(warnings.length, 1, `${label} in ${indicator}`);
+      assert.equal(warnings[0].reason.includes(credential), false);
+    }
+  }
+});
+
+test('uses the schema NODE_ENV default as a development indicator and trims/case-normalizes indicators', () => {
+  const schema = parseSchemaContent('NODE_ENV:string:optional:Environment::default=development\n');
+  const credential = LIVE_CREDENTIALS[0][1];
+
+  const schemaDefault = liveWarnings({ SERVICE_CREDENTIAL: credential }, { schema });
+  assert.equal(schemaDefault.length, 1);
+  assert.equal(schemaDefault[0].reason.includes(credential), false);
+
+  for (const indicator of [' Development ', 'DEV', 'Local', 'TEST']) {
+    assert.equal(liveWarnings({ NODE_ENV: indicator, SERVICE_CREDENTIAL: credential }).length, 1, indicator);
+  }
+});
+
+test('never emits live-credential warnings in production or without a development indicator', () => {
+  for (const [, credential] of LIVE_CREDENTIALS) {
+    assert.deepEqual(liveWarnings({ NODE_ENV: 'production', SERVICE_CREDENTIAL: credential }), []);
+    assert.deepEqual(liveWarnings({ SERVICE_CREDENTIAL: credential }), []);
+    assert.deepEqual(liveWarnings({ NODE_ENV: 'staging', SERVICE_CREDENTIAL: credential }), []);
+    assert.deepEqual(liveWarnings({ APP_ENV: 'production', SERVICE_CREDENTIAL: credential }), []);
+    assert.deepEqual(liveWarnings({ ENV: 'prod', SERVICE_CREDENTIAL: credential }), []);
+  }
+});
+
+test('production NODE_ENV wins over a development secondary indicator for live credential detection', () => {
+  const credential = LIVE_CREDENTIALS[0][1];
+  assert.deepEqual(liveWarnings({ NODE_ENV: 'production', APP_ENV: 'development', SERVICE_CREDENTIAL: credential }), []);
+  assert.equal(liveWarnings({ APP_ENV: 'development', ENV: 'production', SERVICE_CREDENTIAL: credential }).length, 1);
+});
+
+test('a fake prefix before a real-looking live credential still flags once without leaking the value', () => {
+  for (const [, credential] of LIVE_CREDENTIALS) {
+    const embedded = `fake-prefix ${credential} trailing`;
+    const warnings = liveWarnings({ NODE_ENV: 'development', SERVICE_CREDENTIAL: embedded });
+    assert.equal(warnings.length, 1, credential);
+    assert.equal(warnings[0].reason.includes(credential), false);
+    assert.equal(warnings[0].reason.includes(embedded), false);
+    assert.match(warnings[0].reason, /^Live .+ detected in non-production environment$/);
+  }
+});
+
+test('lookalikes that do not satisfy provider formats do not produce live-development warnings', () => {
+  const lookalikes = [
+    'sk_live_short',
+    'rk_live_has-dash-not-word-chars',
+    'AKIA123',
+    'ASIA1234567890abcde', // lowercase letters are outside the AWS access-key alphabet
+    'ghp_short',
+    'github_pat_short',
+    'gho_short',
+    'xoxb-short',
+    'xoxp-short',
+    'AIza123',
+    'SG.too.short'
+  ];
+
+  for (const value of lookalikes) {
+    assert.deepEqual(liveWarnings({ NODE_ENV: 'development', SERVICE_CREDENTIAL: value }), [], value);
+  }
+});

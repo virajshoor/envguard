@@ -1,3 +1,5 @@
+import type { EnvMap, Schema } from './index';
+
 export {
   secretWarnings,
   shannonEntropy,
@@ -5,3 +7,5 @@ export {
   type SecretWarningOptions,
   type ValidationResult
 } from './index';
+
+export function isDevelopmentEnv(env?: EnvMap | Record<string, unknown>, schema?: Schema): boolean;

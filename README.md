@@ -56,10 +56,11 @@ FAIL   | ADMIN_EMAIL  | email  | no       | Expected a valid email address
 - **Secret hygiene** — optional local warnings for placeholders, weak secrets,
   test credentials, plaintext private keys, insecure production HTTP endpoints,
   and localhost production values.
-- **Schema generation** — create a starter schema, infer one from an existing
-  env file, or copy a reviewed stack preset.
-- **Multiple output formats** — table, JSON, compact CI lines, and GitHub
-  Actions annotations.
+- **Schema artifacts** — create starter schemas, infer one from an existing
+  env file, compose schemas with `@include`, and generate TypeScript
+  declarations, sanitized `.env.example` files, and Markdown documentation.
+- **Multiple output formats** — table, JSON, compact CI lines, GitHub
+  Actions annotations, and SARIF 2.1.0 for code-scanning platforms.
 - **Programmatic API** — use the same parser, validator, reporter, generator,
   and secret checks from Node.js.
 - **Privacy-first output** — result objects printed by the reporter never
@@ -134,11 +135,21 @@ envguard presets
 envguard presets --json
 ```
 
-Validate custom paths:
+Validate custom paths, layer multiple files, or validate the real process
+environment:
 
 ```bash
 envguard check --env .env.production
 envguard check --env .env.staging --schema config/env.schema
+
+# Later files override earlier files
+envguard check --env .env --env .env.production
+
+# Validate process.env without requiring a .env file on disk
+envguard check --process-env
+
+# Layer files first, then let real process variables win
+envguard check --env .env --process-env
 ```
 
 ## CLI reference
@@ -149,6 +160,9 @@ envguard init [--schema .env.schema] [--from .env | --preset name] [--force]
 envguard presets [--json]
 envguard validate-schema [--schema .env.schema] [--json]
 envguard diff [--env .env] [--schema .env.schema] [--json]
+envguard types [--schema .env.schema] [--out env.d.ts] [--force]
+envguard example [--schema .env.schema] [--out .env.example] [--force]
+envguard docs [--schema .env.schema] [--out ENV.md] [--force]
 ```
 
 ### `check`
@@ -157,11 +171,12 @@ Validates an env file against a schema.
 
 | Option | Description |
 | --- | --- |
-| `--env <path>` | Env file to validate. Defaults to `.env`. |
+| `--env <path>` | Env file to validate. Repeat it to layer files; later files override earlier files. Defaults to `.env` unless `--process-env` is used alone. |
+| `--process-env` | Validate string-valued variables from `process.env`. When combined with `--env`, process variables override file values. |
 | `--schema <path>` | Schema file. Defaults to `.env.schema`. |
 | `--strict` | Fail when the env file contains keys missing from the schema. |
 | `--secrets` | Add local secret hygiene warnings. |
-| `--format <format>` | Use `table`, `json`, `compact`, or `github` output. |
+| `--format <format>` | Use `table`, `json`, `compact`, `github`, or `sarif` output. |
 | `--json` | Shorthand for `--format json`. |
 | `--quiet`, `-q` | Suppress passing rows in human-readable output. |
 | `--fail-on-warnings` | Exit non-zero when warnings are present. |
@@ -169,7 +184,8 @@ Validates an env file against a schema.
 | `--debug` | Print redacted internal parse diagnostics to stderr. |
 
 The exit code is `1` when any check fails. Warnings do not fail validation
-unless `--fail-on-warnings` is passed.
+unless `--fail-on-warnings` is passed. Malformed empty option values such as
+`--env ""` are argument errors and exit with code `2`.
 
 ### `init`
 
@@ -203,11 +219,40 @@ Compares key coverage without printing values:
 
 ```bash
 envguard diff --env .env.example --schema .env.schema
+envguard diff --env .env --env .env.production
+envguard diff --process-env
 envguard diff --json
 ```
 
-It reports declared keys missing from the env file, undocumented extra env keys,
-and matched keys.
+It reports declared keys missing from the selected environment, undocumented
+extra env keys, and matched keys. Like `check`, `diff` accepts repeatable
+`--env` files and `--process-env`; file values are layered first and process
+variables override them when both sources are enabled.
+
+### Generated schema artifacts
+
+`envguard` can derive three reviewable artifacts from a schema. With no `--out`,
+content is written to stdout so it can be piped or inspected. With `--out`, the
+file is created exclusively and is never overwritten unless `--force` is passed.
+
+```bash
+# TypeScript declarations for process.env and coerced application config
+envguard types --out env.d.ts
+
+# Use a custom exported interface name or omit NodeJS.ProcessEnv augmentation
+envguard types --name AppConfig --no-process-env --out env.d.ts
+
+# A sanitized example file; sensitive defaults are never copied
+envguard example --out .env.example
+
+# GitHub-flavored Markdown reference documentation
+envguard docs --title "Service environment" --out ENV.md
+```
+
+All three commands accept `--json` for a machine-readable success envelope.
+Generated examples use safe placeholders for non-sensitive values. Keys marked
+`sensitive` or matching sensitive naming conventions are emitted blank and
+their schema defaults are redacted in both examples and documentation.
 
 ### Version and help
 
@@ -252,6 +297,50 @@ SENTRY_DSN:url:optional:Sentry DSN
 @require-if:NODE_ENV=production:SENTRY_DSN:SENTRY_DSN is required in production
 ```
 
+## Schema composition with `@include`
+
+Large projects can share a base schema and override it locally:
+
+```text
+# .env.schema
+@include:./shared/base.env.schema
+
+# Rules in this file win over included rules for the same key.
+PORT:port:required:Public HTTP port:default=8080
+```
+
+Include paths are resolved relative to the schema file that contains them (or
+`baseDir` when parsing schema content programmatically). Includes can be nested,
+are cycle-checked, and are limited to depth 16 by default. Conditional rules are
+merged and duplicate conditional rules are removed. Local rules take precedence
+over included rules for the same key.
+
+Programmatic parsing exposes safety and embedding controls:
+
+```js
+const schema = parseSchemaFile('.env.schema', {
+  rootDir: process.cwd(),   // confine disk includes to this directory
+  maxIncludeDepth: 8
+});
+
+const virtual = parseSchemaContent('@include:shared\n', {
+  baseDir: process.cwd(),
+  resolveInclude(includePath, fromDir) {
+    if (includePath === 'shared') {
+      return {
+        content: 'PORT:port:required:Port\n',
+        id: 'virtual/shared.schema',
+        baseDir: fromDir || process.cwd()
+      };
+    }
+    throw new Error(`Unknown include: ${includePath}`);
+  }
+});
+```
+
+Schemas are trusted local configuration. Review included files with the same
+care as the root schema, especially when they contain regular expressions.
+
 ## Supported types
 
 | Type | Passes when |
@@ -291,6 +380,56 @@ Database connection strings should normally use `uri` rather than `url`:
 DATABASE_URL:uri(postgres,postgresql):required:Postgres connection
 REDIS_URL:uri(redis,rediss):optional:Redis connection
 ```
+
+## Custom types
+
+Applications can register lowercase custom type names with `customTypes`. A
+validator returns `true` (or `{ valid: true }`) for success, or `false`, a
+string reason, or `{ reason }` for failure. Do not include the input value in a
+custom reason; envguard redacts exact input occurrences, but avoiding them is
+safer.
+
+```js
+const {
+  parseSchemaContent,
+  validate,
+  coerceEnv,
+  generateTypes,
+  generateExample
+} = require('@virajshoor/envguard');
+
+const customTypes = {
+  'cloud-region': {
+    validate(value) {
+      return /^[a-z]+-[a-z]+-\d$/.test(value) || 'Expected a cloud region such as us-east-1';
+    },
+    coerce(value) {
+      return value.toLowerCase();
+    },
+    tsType: 'string',
+    example: 'us-east-1'
+  }
+};
+
+const schema = parseSchemaContent(
+  'REGION:cloud-region:required:Deployment region\n',
+  { customTypes }
+);
+const results = validate({ REGION: 'us-east-1' }, schema, { customTypes });
+const config = coerceEnv({ REGION: 'us-east-1' }, schema, { customTypes });
+const types = generateTypes(schema, { customTypes });
+const example = generateExample(schema, { customTypes });
+```
+
+A bare function can be used instead of the object form when only validation is
+needed. `coerce` receives the raw string and type arguments and returns the
+runtime value. `tsType` is used in generated TypeScript, while `example` is an
+explicitly safe placeholder used by `generateExample`; never put a real credential
+in either field.
+
+Custom type names must start with a lowercase letter and may contain lowercase
+letters, numbers, hyphens, and underscores. Pass the same `customTypes` map to
+schema parsing, validation, coercion, and generation.
 
 ## Modifiers
 
@@ -410,6 +549,7 @@ Choose output for the consuming tool:
 envguard check --format table
 envguard check --format compact
 envguard check --format github
+envguard check --format sarif
 envguard check --json
 ```
 
@@ -458,6 +598,34 @@ mode use a stable envelope:
 }
 ```
 
+`sarif` emits a complete SARIF 2.1.0 document and nothing else on stdout, so it
+can be redirected or uploaded directly:
+
+```bash
+envguard check --format sarif > envguard.sarif
+```
+
+A minimal GitHub Code Scanning upload looks like this:
+
+```yaml
+- uses: actions/setup-node@v4
+  with:
+    node-version: 22
+- run: npm install --no-save @virajshoor/envguard
+- name: Validate environment
+  continue-on-error: true
+  run: npx envguard check --format sarif > envguard.sarif
+- name: Upload SARIF
+  if: always()
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: envguard.sarif
+```
+
+SARIF output includes schema/env locations and stable rule identifiers but never
+raw environment values. All rule and result text passes through the same local
+redaction pipeline as the other output formats.
+
 Reasons, keys, types, and annotations are sanitized before terminal rendering
 so schema text cannot inject ANSI/control sequences into a terminal or CI log.
 Long table reasons are truncated rather than expanding without bound.
@@ -472,10 +640,14 @@ envguard check --secrets
 
 Warnings can identify placeholder secrets, unusually short JWT or sensitive
 values, low-entropy repeated secrets, production localhost endpoints, provider
-test credentials in production, plaintext private-key material, and production
-HTTP URLs on sensitive or API-like endpoints. These are heuristics: useful
-guardrails, not a replacement for a dedicated secret scanner or credential
-rotation process.
+test credentials in production, plaintext private-key material, live provider
+credentials in development-like environments, and production HTTP URLs on
+sensitive or API-like endpoints. These are heuristics: useful guardrails, not a
+replacement for a dedicated secret scanner or credential rotation process.
+
+The live-credential heuristic recognizes common Stripe, AWS, GitHub, Slack,
+Google, and SendGrid token shapes. It warns when such a credential appears while
+`NODE_ENV`, `APP_ENV`, or `ENV` is `development`, `dev`, `local`, or `test`.
 
 Warnings never print the secret value. Mark nonstandard sensitive keys with the
 `sensitive` schema modifier so the checks understand local naming conventions.
@@ -548,7 +720,7 @@ const results = validate(env, schema, { strict: true });
 console.log(formatResults(results));
 ```
 
-High-level helpers combine the common pipeline:
+High-level validation helpers combine the common pipeline:
 
 ```js
 const { check, checkFiles } = require('@virajshoor/envguard');
@@ -556,14 +728,118 @@ const { check, checkFiles } = require('@virajshoor/envguard');
 const result = check(env, schema, { strict: true, secrets: true });
 console.log(result.summary.valid);
 
-const fileResult = checkFiles('.env', '.env.schema', {
+// Pass one file, several layered files, or null when using processEnv.
+const fileResult = checkFiles(['.env', '.env.production'], '.env.schema', {
   strict: true,
   secrets: true
 });
+
+const processResult = checkFiles(null, '.env.schema', {
+  processEnv: true
+});
 ```
+
+`parseEnvFiles(paths, options?)` accepts a string or array and layers files in
+order; later files override earlier files. Missing files throw an error with
+`code: 'ENOENT'` and `filePath` identifying the missing file. `readProcessEnv()`
+returns a null-prototype snapshot containing only string-valued entries from
+`process.env`; pass another object as `sourceEnv` for isolated tests.
 
 `resolveEnv(env, schema)` returns a new object with schema defaults applied to
 missing keys. It does not mutate the input env object.
+
+### Typed runtime configuration
+
+`coerceEnv` converts validated string values according to schema types and
+defaults:
+
+```js
+const { coerceEnv } = require('@virajshoor/envguard');
+
+const config = coerceEnv(env, schema, {
+  includeUnknown: false,
+  customTypes
+});
+```
+
+Numeric and boolean schema types become numbers and booleans, JSON becomes a
+parsed object or array, enums keep their validated string values, and custom
+types can provide their own `coerce` function. Schema keys absent from the input
+are included only when a valid schema default supplies them; keys present with
+an empty `allow-empty` value coerce to the empty string. Input objects are not
+mutated. Set `includeUnknown: true` to copy undeclared input keys as strings.
+
+For the most common application startup path, `loadEnv` validates and coerces in
+one step:
+
+```js
+const { loadEnv, EnvValidationError } = require('@virajshoor/envguard');
+
+try {
+  const config = loadEnv({
+    envPath: '.env', // or envPaths: ['.env', '.env.local']
+    schemaPath: '.env.schema',
+    processEnv: true, // process.env overrides file values
+    strict: true,
+    secrets: true
+  });
+  console.log(config.PORT); // number for PORT:port
+} catch (error) {
+  if (error instanceof EnvValidationError) {
+    for (const failure of error.results) {
+      console.error(`${failure.key}: ${failure.reason}`);
+    }
+    process.exit(1);
+  }
+  throw error;
+}
+```
+
+`EnvValidationError` carries sanitized validation results rather than secret
+values on `error.results`, plus the corresponding counts on `error.summary`.
+Result entries expose key, code, reason, line, and severity metadata needed for
+diagnostics.
+
+`loadEnv` can also consume already-loaded inputs with `env` and `schema` object
+properties. That form is useful in tests and embedded applications:
+
+```js
+const config = loadEnv({
+  env: { PORT: '3000' },
+  schema: parseSchemaContent('PORT:port:required:HTTP port\n'),
+  processEnv: false
+});
+```
+
+### Generating artifacts programmatically
+
+```js
+const {
+  generateTypes,
+  generateExample,
+  generateDocs,
+  formatSarif
+} = require('@virajshoor/envguard');
+
+const declarations = generateTypes(schema, {
+  interfaceName: 'EnvConfig',
+  includeProcessEnv: true,
+  customTypes
+});
+
+const example = generateExample(schema);
+const docs = generateDocs(schema, { title: 'Worker environment' });
+const sarif = formatSarif(results, {
+  envPath: '.env',
+  schemaPath: '.env.schema',
+  pretty: true
+});
+```
+
+Generation is deterministic and local. Sensitive defaults are redacted from
+examples and documentation, custom types can supply explicit safe placeholders,
+and generated TypeScript uses schema descriptions as escaped JSDoc. SARIF output
+is sanitized in the same way as terminal and JSON reports.
 
 ### API groups
 
@@ -572,9 +848,11 @@ missing keys. It does not mutate the input env object.
 - `parseEnvContent(content, options?)`
 - `parseEnvLines(content, options?)`
 - `parseEnvFile(filePath, options?)`
+- `parseEnvFiles(filePaths, options?)`
+- `readProcessEnv(sourceEnv?)`
 - `parseSchemaContent(content, options?)`
 - `parseSchemaFile(filePath, options?)`
-- `validateSchema(schema)`
+- `validateSchema(schema, options?)`
 - `cloneSchema(schema)`
 - `serializeSchema(schema)`
 - `getConditions(schema)`
@@ -585,12 +863,15 @@ missing keys. It does not mutate the input env object.
 
 - `validate(env, schema, options?)`
 - `validateKey(env, rule, options?)`
-- `checkType(value, type)`
+- `checkType(value, type, options?)`
 - `parseTypeSpec(type)`
-- `validateTypeSpec(type)`
+- `validateTypeSpec(type)` / `validateTypeSpec(type, value, options?)`
 - `check(env, schema, options?)`
 - `checkFiles(envPath, schemaPath, options?)`
 - `resolveEnv(env, schema)`
+- `coerceEnv(env, schema, options?)`
+- `loadEnv(options?)`
+- `EnvValidationError`
 - `SUPPORTED_TYPES`
 - `RESULT_CODES`
 
@@ -611,6 +892,7 @@ missing keys. It does not mutate the input env object.
 - `formatSummary(results, options?)`
 - `formatCompact(results, options?)`
 - `formatGithubAnnotations(results, options?)`
+- `formatSarif(results, options?)`
 - `sanitizeTerminalText(text)`
 
 **Generation and presets**
@@ -619,6 +901,9 @@ missing keys. It does not mutate the input env object.
 - `looksLikeJson(value)`
 - `inferType(key, value)`
 - `schemaFromEnv(env, options?)`
+- `generateTypes(schema, options?)`
+- `generateExample(schema, options?)`
+- `generateDocs(schema, options?)`
 - `presetNames()`
 - `describePresets()`
 - `schemaFromPreset(name)`
@@ -626,9 +911,13 @@ missing keys. It does not mutate the input env object.
 **Secret hygiene and debugging**
 
 - `secretWarnings(env, options?)`
+- `isDevelopmentEnv(env?)`
 - `isDebugEnabled()`
 - `redactError(error)`
 - `debugCaught(error, context?)`
+
+Live-development credential warnings use the stable `SECRET_LIVE_IN_DEV` result
+code in their `code` property.
 
 Subpath exports are also available for focused consumers:
 
@@ -636,17 +925,62 @@ Subpath exports are also available for focused consumers:
 const { parseEnvContent } = require('@virajshoor/envguard/parser');
 const { validate } = require('@virajshoor/envguard/validator');
 const { formatJson } = require('@virajshoor/envguard/reporter');
-const { schemaFromEnv } = require('@virajshoor/envguard/generator');
+const { schemaFromEnv, generateTypes } = require('@virajshoor/envguard/generator');
 ```
 
 TypeScript declarations are included in `lib/index.d.ts`.
+
+## Git hooks and pre-commit
+
+Install this repository as a [pre-commit](https://pre-commit.com/) hook:
+
+```yaml
+repos:
+  - repo: https://github.com/virajshoor/envguard
+    rev: v1.6.0
+    hooks:
+      - id: envguard-validate-schema
+      - id: envguard-check
+```
+
+`envguard-validate-schema` runs whenever a schema-shaped filename changes.
+`envguard-check` runs the strict validation plus secret hygiene checks. The
+hooks use the installed `envguard` executable and do not print environment
+values.
+
+Husky and lint-staged users can run the same checks without the pre-commit
+framework:
+
+```bash
+npx husky init
+cat > .husky/pre-commit <<'EOF'
+npx lint-staged
+npx envguard check --strict --secrets
+EOF
+```
+
+```json
+{
+  "lint-staged": {
+    ".env.schema*": [
+      "envguard validate-schema"
+    ]
+  }
+}
+```
+
+Keep `.env` itself out of version control. The hook validates the local file
+where it exists, but CI should normally validate `.env.example`, layer committed
+base files, or use `process-env` with variables configured by the CI system.
 
 ## GitHub Action
 
 ```yaml
 - uses: virajshoor/envguard@v1
   with:
-    env: .env.example
+    env: |
+      .env
+      .env.production
     schema: .env.schema
     strict: 'true'
     secrets: 'true'
@@ -654,16 +988,30 @@ TypeScript declarations are included in `lib/index.d.ts`.
     fail-on-warnings: 'true'
 ```
 
+Set `process-env: 'true'` to validate environment variables already present in
+the workflow runner. When both `env` and `process-env` are enabled, the files are
+loaded first and process variables override them:
+
+```yaml
+- uses: virajshoor/envguard@v1
+  with:
+    process-env: 'true'
+    schema: .env.schema
+    strict: 'true'
+    format: sarif
+```
+
 Inputs:
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `env` | `.env` | Env file to validate. |
+| `env` | empty | Env file(s) to validate. Use newline-separated paths to layer several files. When empty and `process-env` is false, `.env` is used. |
+| `process-env` | `false` | Validate string-valued variables from the action process environment. |
 | `schema` | `.env.schema` | Schema file. |
 | `strict` | `false` | Fail on undocumented env keys. |
 | `json` | `false` | Print JSON output. Kept for backward compatibility. |
 | `secrets` | `false` | Enable secret hygiene warnings. |
-| `format` | empty | `table`, `json`, `compact`, or `github`. |
+| `format` | empty | `table`, `json`, `compact`, `github`, or `sarif`. |
 | `fail-on-warnings` | `false` | Fail when warnings are present. |
 
 Outputs:
@@ -678,6 +1026,29 @@ interpolated into Bash source.
 Because `envguard` has **zero runtime dependencies**, the GitHub Action runs
 directly against Node.js with no `npm ci` install step — completely offline
 and air-gapped out of the box.
+
+
+For SARIF code scanning, prefer the CLI redirect shown in the output-formats
+section so the complete document is available as a file for
+`github/codeql-action/upload-sarif`. The action can also print SARIF to the step
+log with `format: sarif`. In either mode validation remains single-pass: it
+never prints raw environment values and never interpolates input values into
+Bash source.
+
+## Release automation
+
+Releases are tag-triggered and use npm Trusted Publishing/OpenID Connect. The
+workflow in `.github/workflows/release.yml` verifies that `vX.Y.Z` matches
+`package.json`, installs pinned npm 11.21.3 for Trusted Publishing support, runs
+tests, coverage, lint, smoke checks, and package dry-run checks, publishes with
+`npm publish --provenance --access public`, extracts the matching `CHANGELOG.md`
+section, and creates a GitHub Release.
+
+For a fork or downstream package using the same workflow, configure the npm
+package's Trusted Publisher for the GitHub repository and
+`.github/workflows/release.yml` before tagging. GitHub needs `contents: write`
+to create the release and `id-token: write` to mint the OIDC token used for npm
+provenance. No long-lived `NPM_TOKEN` repository secret is required.
 
 ## Privacy & offline-first
 

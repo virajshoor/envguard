@@ -1,0 +1,92 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish to npm and create GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install npm with Trusted Publishing support
+        run: npm install --global npm@11.21.3
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify tag matches package version
+        shell: bash
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          package_version="$(node -p "require('./package.json').version")"
+          if [ "$tag_version" != "$package_version" ]; then
+            echo "Tag version ${tag_version} does not match package.json version ${package_version}."
+            exit 1
+          fi
+
+      - name: Run tests
+        run: npm test
+
+      - name: Enforce coverage
+        run: npm run test:coverage
+
+      - name: Run lint
+        run: npm run lint
+
+      - name: Run smoke check
+        run: npm run smoke
+
+      - name: Verify package contents
+        run: npm run pack:dry
+
+      - name: Extract release notes
+        shell: bash
+        run: |
+          node - "${GITHUB_REF_NAME#v}" <<'NODE' > release-notes.md
+          const fs = require('node:fs');
+          const version = process.argv[2];
+          const lines = fs.readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
+          const start = lines.findIndex((line) => (
+            line.startsWith(`## ${version} -`) || line.startsWith(`## [${version}] -`)
+          ));
+          if (start === -1) {
+            throw new Error(`CHANGELOG.md does not contain a section for ${version}`);
+          }
+          let end = lines.length;
+          for (let index = start + 1; index < lines.length; index += 1) {
+            if (lines[index].startsWith('## ')) {
+              end = index;
+              break;
+            }
+          }
+          const notes = lines.slice(start + 1, end).join('\n').trim();
+          if (!notes) {
+            throw new Error(`CHANGELOG.md section for ${version} is empty`);
+          }
+          process.stdout.write(`${notes}\n`);
+          NODE
+
+      - name: Publish to npm with provenance
+        run: npm publish --provenance --access public
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md

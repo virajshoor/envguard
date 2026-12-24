@@ -3,13 +3,17 @@ description: Validate .env files against a typed .env.schema before bad config b
 
 inputs:
   env:
-    description: Env file to validate.
+    description: Newline-separated env files to validate. Later files override earlier files. When empty, defaults to .env unless process-env is true.
     required: false
-    default: .env
+    default: ''
   schema:
     description: Schema file to validate against.
     required: false
     default: .env.schema
+  process-env:
+    description: Validate process environment variables. When env files are also provided, process values override file values.
+    required: false
+    default: 'false'
   strict:
     description: Fail when the env file contains keys missing from the schema.
     required: false
@@ -23,7 +27,7 @@ inputs:
     required: false
     default: 'false'
   format:
-    description: Output format for validation results (table, json, compact, or github). The json input takes precedence for backward compatibility.
+    description: Output format for validation results (table, json, compact, github, or sarif). The json input takes precedence for backward compatibility.
     required: false
     default: ''
   fail-on-warnings:
@@ -48,28 +52,67 @@ runs:
       env:
         INPUT_ENV: ${{ inputs.env }}
         INPUT_SCHEMA: ${{ inputs.schema }}
+        INPUT_PROCESS_ENV: ${{ inputs.process-env }}
         INPUT_STRICT: ${{ inputs.strict }}
         INPUT_JSON: ${{ inputs.json }}
         INPUT_SECRETS: ${{ inputs.secrets }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_FAIL_ON_WARNINGS: ${{ inputs.fail-on-warnings }}
       run: |
+        escape_workflow_cmd() {
+          local value="$1"
+          value="${value//'%'/%25}"
+          value="${value//$'\r'/%0D}"
+          value="${value//$'\n'/%0A}"
+          printf '%s' "$value"
+        }
+
         require_boolean() {
           case "$2" in
             true|false) ;;
             *)
-              echo "::error::Input $1 must be exactly 'true' or 'false', got '$2'."
+              echo "::error::Input $1 must be exactly 'true' or 'false', got '$(escape_workflow_cmd "$2")'."
               exit 1
               ;;
           esac
         }
 
+        trim_line() {
+          local line="$1"
+          line="${line#"${line%%[![:space:]]*}"}"
+          line="${line%"${line##*[![:space:]]}"}"
+          printf '%s' "$line"
+        }
+
+        input_process_env="${INPUT_PROCESS_ENV:-false}"
         require_boolean strict "$INPUT_STRICT"
         require_boolean json "$INPUT_JSON"
         require_boolean secrets "$INPUT_SECRETS"
+        require_boolean process-env "$input_process_env"
         require_boolean fail-on-warnings "$INPUT_FAIL_ON_WARNINGS"
 
-        args=(check --env "$INPUT_ENV" --schema "$INPUT_SCHEMA")
+        env_files=()
+        if [ -n "$INPUT_ENV" ]; then
+          while IFS= read -r raw_env_line || [ -n "$raw_env_line" ]; do
+            env_line="$(trim_line "$raw_env_line")"
+            if [ -n "$env_line" ]; then
+              env_files+=("$env_line")
+            fi
+          done <<< "$INPUT_ENV"
+        fi
+
+        args=(check --schema "$INPUT_SCHEMA")
+        if [ "${#env_files[@]}" -gt 0 ]; then
+          for env_file in "${env_files[@]}"; do
+            args+=(--env "$env_file")
+          done
+        fi
+
+        if [ "$input_process_env" = "true" ]; then
+          args+=(--process-env)
+        elif [ "${#env_files[@]}" -eq 0 ]; then
+          args+=(--env .env)
+        fi
 
         if [ "$INPUT_STRICT" = "true" ]; then
           args+=(--strict)
@@ -88,7 +131,7 @@ runs:
           format="json"
         elif [ -n "$INPUT_FORMAT" ]; then
           case "$INPUT_FORMAT" in
-            table|compact|github)
+            table|compact|github|sarif)
               args+=(--format "$INPUT_FORMAT")
               format="$INPUT_FORMAT"
               ;;
@@ -97,7 +140,7 @@ runs:
               format="json"
               ;;
             *)
-              echo "::error::Input format must be one of table, json, compact, or github, got '$INPUT_FORMAT'."
+              echo "::error::Input format must be one of table, json, compact, github, or sarif, got '$(escape_workflow_cmd "$INPUT_FORMAT")'."
               exit 1
               ;;
           esac
@@ -117,7 +160,8 @@ runs:
           formatResults,
           formatSummary,
           formatCompact,
-          formatGithubAnnotations
+          formatGithubAnnotations,
+          formatSarif
         } = require(path.join(actionPath, 'lib', 'reporter'));
 
         const jsonArgs = cliArgs.filter((arg, index, list) => {
@@ -144,6 +188,16 @@ runs:
           payload = null;
         }
 
+        function optionValues(name) {
+          const values = [];
+          for (let index = 0; index < cliArgs.length; index += 1) {
+            if (cliArgs[index] === name && index + 1 < cliArgs.length) {
+              values.push(cliArgs[index + 1]);
+            }
+          }
+          return values;
+        }
+
         if (format === 'json') {
           if (rawJson) process.stdout.write(rawJson);
           if (stderrChunks.length) process.stderr.write(stderrChunks.join(''));
@@ -151,15 +205,29 @@ runs:
           process.stderr.write(`${payload.error.message}\n`);
         } else if (payload && Array.isArray(payload.results)) {
           const failOnWarnings = cliArgs.includes('--fail-on-warnings');
-          if (format === 'compact') {
-            process.stdout.write(`${formatCompact(payload.results)}\n`);
-          } else if (format === 'github') {
-            const ann = formatGithubAnnotations(payload.results);
-            if (ann) process.stdout.write(`${ann}\n`);
+          if (format === 'sarif') {
+            const envPaths = optionValues('--env');
+            const schemaPaths = optionValues('--schema');
+            const usesProcessEnv = cliArgs.includes('--process-env');
+            const sarifEnvPath = envPaths.length > 0
+              ? envPaths[envPaths.length - 1]
+              : (usesProcessEnv ? 'process.env' : '.env');
+            process.stdout.write(`${formatSarif(payload.results, {
+              envPath: sarifEnvPath,
+              schemaPath: schemaPaths[schemaPaths.length - 1],
+              failOnWarnings
+            })}\n`);
           } else {
-            process.stdout.write(`${formatResults(payload.results)}\n`);
+            if (format === 'compact') {
+              process.stdout.write(`${formatCompact(payload.results)}\n`);
+            } else if (format === 'github') {
+              const ann = formatGithubAnnotations(payload.results);
+              if (ann) process.stdout.write(`${ann}\n`);
+            } else {
+              process.stdout.write(`${formatResults(payload.results)}\n`);
+            }
+            process.stdout.write(`${formatSummary(payload.results, { failOnWarnings })}\n`);
           }
-          process.stdout.write(`${formatSummary(payload.results, { failOnWarnings })}\n`);
         } else {
           if (rawJson) process.stdout.write(rawJson);
           if (stderrChunks.length) process.stderr.write(stderrChunks.join(''));

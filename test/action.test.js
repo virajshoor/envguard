@@ -13,8 +13,19 @@ function stripSgr(text) {
   return text.replace(SGR_PATTERN, '');
 }
 
+function findBash() {
+  if (process.platform === 'win32') {
+    for (const candidate of ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe']) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return 'bash';
+}
+
 function loadActionScript() {
-  const actionYaml = fs.readFileSync(path.join(projectRoot, 'action.yml'), 'utf8');
+  const actionYaml = fs.readFileSync(path.join(projectRoot, 'action.yml'), 'utf8').replace(/\r\n/g, '\n');
   const runBlockMatch = actionYaml.match(/run:\s*\|\n([\s\S]+)$/);
   assert.ok(runBlockMatch, 'Expected the composite action run block');
   return actionYaml;
@@ -37,7 +48,7 @@ function createActionHarness(t) {
 
   const run = (overrides = {}) => {
     fs.writeFileSync(githubOutput, '', 'utf8');
-    const result = spawnSync('bash', ['-euo', 'pipefail', '-c', bashScript], {
+    const result = spawnSync(findBash(), ['-euo', 'pipefail', '-c', bashScript], {
       cwd: dir,
       encoding: 'utf8',
       env: {
@@ -58,12 +69,12 @@ function createActionHarness(t) {
       throw result.error;
     }
     // Debug diagnostics go straight to stderr and are irrelevant to the action contract.
-    const stderr = result.stderr.split('\n').filter((line) => !line.startsWith('[envguard:debug]')).join('\n');
+    const stderr = result.stderr.replace(/\r\n/g, '\n').split('\n').filter((line) => !line.startsWith('[envguard:debug]')).join('\n');
     return {
       status: result.status,
-      stdout: stripSgr(result.stdout),
+      stdout: stripSgr(result.stdout.replace(/\r\n/g, '\n')),
       stderr,
-      outputs: fs.readFileSync(githubOutput, 'utf8')
+      outputs: fs.readFileSync(githubOutput, 'utf8').replace(/\r\n/g, '\n')
     };
   };
 
@@ -90,7 +101,7 @@ test('action.yml declares a single-pass, zero-install composite step with no dir
   const actionYaml = loadActionScript();
   const bashScript = actionYaml.match(/run:\s*\|\n([\s\S]+)$/)[1].replace(/^ {8}/gm, '');
 
-  for (const key of ['INPUT_ENV', 'INPUT_SCHEMA', 'INPUT_STRICT', 'INPUT_JSON', 'INPUT_SECRETS', 'INPUT_FORMAT', 'INPUT_FAIL_ON_WARNINGS']) {
+  for (const key of ['INPUT_ENV', 'INPUT_SCHEMA', 'INPUT_PROCESS_ENV', 'INPUT_STRICT', 'INPUT_JSON', 'INPUT_SECRETS', 'INPUT_FORMAT', 'INPUT_FAIL_ON_WARNINGS']) {
     assert.match(actionYaml, new RegExp(`${key}:\\s*\\$\\{\\{\\s*inputs\\.`));
   }
   assert.equal(actionYaml.includes('npm ci'), false, 'Zero-dependency action must not run npm ci');
@@ -260,9 +271,9 @@ test('action rejects invalid boolean and format inputs before running envguard',
     [{ INPUT_JSON: '1' }, "Input json must be exactly 'true' or 'false', got '1'."],
     [{ INPUT_SECRETS: 'False' }, "Input secrets must be exactly 'true' or 'false', got 'False'."],
     [{ INPUT_FAIL_ON_WARNINGS: 'on' }, "Input fail-on-warnings must be exactly 'true' or 'false', got 'on'."],
-    [{ INPUT_FORMAT: 'xml' }, 'Input format must be one of table, json, compact, or github, got \'xml\'.'],
-    [{ INPUT_FORMAT: 'JSON' }, 'Input format must be one of table, json, compact, or github, got \'JSON\'.'],
-    [{ INPUT_FORMAT: ' ' }, "Input format must be one of table, json, compact, or github, got ' '."],
+    [{ INPUT_FORMAT: 'xml' }, "Input format must be one of table, json, compact, github, or sarif, got 'xml'."],
+    [{ INPUT_FORMAT: 'JSON' }, "Input format must be one of table, json, compact, github, or sarif, got 'JSON'."],
+    [{ INPUT_FORMAT: ' ' }, "Input format must be one of table, json, compact, github, or sarif, got ' '."],
     // An invalid boolean is rejected even when the json input would take precedence.
     [{ INPUT_JSON: 'true', INPUT_STRICT: 'maybe' }, "Input strict must be exactly 'true' or 'false', got 'maybe'."]
   ]) {
@@ -300,4 +311,138 @@ test('action passes env and schema paths with shell metacharacters to envguard a
   assert.equal(failure.status, 1);
   assert.equal(failure.stderr, `Env file not found: ${missing}\n`);
   assert.equal(fs.existsSync(markerFile), false);
+});
+
+test('action supports process-env alone and emits SARIF with process.env as the artifact', (t) => {
+  const action = createActionHarness(t);
+  const sarif = action.run({
+    INPUT_ENV: '',
+    INPUT_PROCESS_ENV: 'true',
+    INPUT_FORMAT: 'sarif',
+    PORT: '3000'
+  });
+
+  assert.equal(sarif.status, 0, sarif.stderr);
+  assert.equal(sarif.stderr, '');
+  assert.equal(sarif.outputs, EXPECTED_OUTPUTS(true, 0));
+  const document = JSON.parse(sarif.stdout);
+  assert.equal(document.version, '2.1.0');
+  assert.equal(document.runs[0].tool.driver.name, 'envguard');
+  assert.equal(document.runs[0].results.length, 0, 'passing non-warning results are omitted from SARIF');
+
+  const failing = action.run({
+    INPUT_ENV: '',
+    INPUT_PROCESS_ENV: 'true',
+    INPUT_FORMAT: 'sarif',
+    PORT: 'not-a-port'
+  });
+  assert.equal(failing.status, 1);
+  assert.equal(failing.outputs, EXPECTED_OUTPUTS(false, 1));
+  const failingDocument = JSON.parse(failing.stdout);
+  assert.equal(failingDocument.runs[0].results.length, 1);
+  assert.equal(failingDocument.runs[0].results[0].level, 'error');
+  assert.equal(failingDocument.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, 'process.env');
+});
+
+test('action layers newline-separated env files in order and trims whitespace-only lines', (t) => {
+  const action = createActionHarness(t);
+  const base = action.write('layer-base.env', 'PORT=3000\nOLD_KEY=legacy\n');
+  const override = action.write('layer-override.env', 'PORT=4000\n');
+  const schema = action.write('layered.schema', 'PORT:enum(4000):required:Port\nOLD_KEY:string:optional:Old::deprecated=Remove me\n');
+
+  const layered = action.run({
+    INPUT_ENV: `\n  ${base}\n\t${override}\n   \n`,
+    INPUT_SCHEMA: schema,
+    INPUT_FORMAT: 'json'
+  });
+  assert.equal(layered.status, 0, layered.stderr);
+  assert.equal(JSON.parse(layered.stdout).valid, true);
+  assert.equal(layered.outputs, EXPECTED_OUTPUTS(true, 0));
+
+  const reversed = action.run({
+    INPUT_ENV: `${override}\n${base}`,
+    INPUT_SCHEMA: schema,
+    INPUT_FORMAT: 'json'
+  });
+  assert.equal(reversed.status, 1);
+  assert.equal(JSON.parse(reversed.stdout).valid, false);
+  assert.equal(reversed.outputs, EXPECTED_OUTPUTS(false, 1));
+});
+
+test('action process environment overrides values from env files', (t) => {
+  const action = createActionHarness(t);
+  const file = action.write('mode.env', 'MODE=file\nPORT=3000\n');
+  const schema = action.write('process-precedence.schema', 'MODE:enum(process):required:Mode\nPORT:port:required:Port\n');
+
+  const result = action.run({
+    INPUT_ENV: file,
+    INPUT_SCHEMA: schema,
+    INPUT_PROCESS_ENV: 'true',
+    INPUT_FORMAT: 'json',
+    MODE: 'process',
+    PORT: '9000'
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).valid, true);
+  assert.equal(result.outputs, EXPECTED_OUTPUTS(true, 0));
+
+  const fileOnly = action.run({
+    INPUT_ENV: file,
+    INPUT_SCHEMA: schema,
+    INPUT_PROCESS_ENV: 'false',
+    INPUT_FORMAT: 'json',
+    MODE: 'process',
+    PORT: '9000'
+  });
+  assert.equal(fileOnly.status, 1);
+  assert.equal(JSON.parse(fileOnly.stdout).valid, false);
+});
+
+test('action SARIF uses the last newline-separated env file as its primary artifact', (t) => {
+  const action = createActionHarness(t);
+  const first = action.write('sarif first.env', 'PORT=bad\n');
+  const last = action.write('sarif last#file.env', 'PORT=bad\n');
+
+  const result = action.run({
+    INPUT_ENV: `${first}\n${last}`,
+    INPUT_FORMAT: 'sarif'
+  });
+  assert.equal(result.status, 1);
+  const document = JSON.parse(result.stdout);
+  const artifact = document.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri;
+  const expected = encodeURI(last.replace(/\\/g, '/')).replace(/#/g, '%23').replace(/\?/g, '%3F');
+  assert.equal(artifact, expected);
+  assert.equal(result.outputs, EXPECTED_OUTPUTS(false, 1));
+});
+
+test('action escapes newlines, carriage returns, and percent signs in invalid boolean and format input errors', (t) => {
+  const action = createActionHarness(t);
+
+  const badBoolean = 'yes\n::error::injected%\rnext';
+  const booleanResult = action.run({ INPUT_STRICT: badBoolean });
+  assert.equal(booleanResult.status, 1);
+  assert.equal(
+    booleanResult.stdout,
+    "::error::Input strict must be exactly 'true' or 'false', got 'yes%0A::error::injected%25%0Dnext'.\n"
+  );
+  assert.equal(booleanResult.stdout.split('\n').length, 2, 'workflow command injection must remain one physical line');
+  assert.equal(booleanResult.stdout.includes('::error::injected%\n'), false);
+  assert.equal(booleanResult.outputs, '');
+
+  const badFormat = 'xml\n::warning::format-injected%\rnext';
+  const formatResult = action.run({ INPUT_FORMAT: badFormat });
+  assert.equal(formatResult.status, 1);
+  assert.equal(
+    formatResult.stdout,
+    "::error::Input format must be one of table, json, compact, github, or sarif, got 'xml%0A::warning::format-injected%25%0Dnext'.\n"
+  );
+  assert.equal(formatResult.stdout.split('\n').length, 2);
+  assert.equal(formatResult.outputs, '');
+
+  const badProcessEnv = action.run({ INPUT_PROCESS_ENV: 'yes\n::error::process-injected' });
+  assert.equal(badProcessEnv.status, 1);
+  assert.equal(
+    badProcessEnv.stdout,
+    "::error::Input process-env must be exactly 'true' or 'false', got 'yes%0A::error::process-injected'.\n"
+  );
 });

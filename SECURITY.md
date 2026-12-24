@@ -18,7 +18,8 @@ envguard is designed to validate without network access:
 - No update checks.
 - No analytics.
 - No provider API calls.
-- No env values in JSON, table, compact, or GitHub annotation output.
+- No env values in JSON, table, compact, GitHub annotation, SARIF, or
+  generated artifact output.
 
 Because envguard has zero runtime dependencies, the GitHub Action executes
 directly with Node.js without running `npm ci` or making any network requests.
@@ -47,13 +48,28 @@ CPU regardless of input secrecy.
 Conditional schema rules and strict mode also influence validation behavior, so
 review schema changes with the same care as CI or lint configuration.
 
+Schemas can compose local fragments with `@include`. File includes are resolved
+relative to their containing schema, cycle-checked, depth-limited, and can be
+confined with the programmatic `rootDir` option. Treat included schemas as part
+of the same trusted-input boundary and review them before use. Applications that
+load schemas from outside the project should supply a restrictive `rootDir` or a
+custom `resolveInclude` implementation that only serves vetted content.
+
 ### CLI and action input paths
 
-CLI paths are local filesystem inputs. `envguard init` uses exclusive creation
-unless `--force` is explicitly passed, avoiding check-then-write races and
-accidental overwrite of existing schemas. The GitHub Action passes inputs to
-Bash through environment variables and strictly validates boolean inputs rather
-than interpolating them into shell source.
+CLI paths are local filesystem inputs. `envguard init`, `types`, `example`, and
+`docs` use exclusive creation unless `--force` is explicitly passed, avoiding
+check-then-write races and accidental overwrite of existing artifacts. The
+GitHub Action passes inputs to Bash through environment variables and strictly
+validates boolean and enum-like inputs rather than interpolating them into shell
+source.
+
+`generateExample` and `generateDocs` intentionally redact sensitive schema
+defaults. Callers supplying custom type examples must treat those examples as
+public documentation placeholders, never real credentials. `generateTypes`
+contains key names, schema types, descriptions, enum choices, deprecation
+metadata, and default-driven presence information — never runtime environment
+values or schema default values.
 
 ## Debug logging redaction guarantee
 

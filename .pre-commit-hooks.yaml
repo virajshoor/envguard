@@ -1,0 +1,13 @@
+- id: envguard-validate-schema
+  name: envguard validate schema
+  description: Validate .env.schema syntax and rules.
+  entry: envguard validate-schema
+  language: node
+  files: '\.env\.schema(\..+)?$'
+  pass_filenames: false
+- id: envguard-check
+  name: envguard check
+  description: Validate .env against .env.schema with strict key coverage and secret hygiene warnings.
+  entry: envguard check --strict --secrets
+  language: node
+  pass_filenames: false

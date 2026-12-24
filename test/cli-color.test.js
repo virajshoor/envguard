@@ -347,7 +347,7 @@ test('init human output sanitizes control characters in the created schema path'
   assert.equal(SGR_PATTERN.test(failed.stderr), true);
   assert.equal(failed.stderr.replace(SGR_PATTERN, '').includes('\x1b'), false, 'no raw escape code may reach the terminal');
   assert.equal(failed.stderr.includes('\r'), false);
-  assert.match(stripSgr(failed.stderr), /^Could not create schema: .*missing-dir\/evil\\r\.schema'\n$/);
+  assert.match(stripSgr(failed.stderr), /^Could not create schema: .*missing-dir[\\/]evil\\r\.schema'\n$/);
 
   // The unknown-preset message is sanitized the same way, without breaking the suggestion.
   const preset = exec(['init', '--preset', 'red\x07is', '--schema', path.join(dir, 'preset.schema')], { env, stderr: makeSink(true) });

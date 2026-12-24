@@ -2,6 +2,48 @@
 
 All notable changes to envguard will be documented here.
 
+## 1.6.0 - 2026-12-24
+
+### Environment loading and schema composition
+
+- Added `parseEnvFiles()` for repeatable, ordered `.env` layering; later files
+  override earlier files while preserving duplicate-key diagnostics within each
+  file.
+- Added `readProcessEnv()` for safe null-prototype snapshots of string-valued
+  process environment variables.
+- Added `@include:./path.env.schema` schema composition with cycle detection,
+  depth limits, root confinement, deterministic local-rule precedence, and a
+  `resolveInclude` embedding hook.
+- Added `coerceEnv()` plus high-level `loadEnv()` and `EnvValidationError` APIs
+  for validated, type-coerced application configuration.
+- Added custom type validators, coercers, TypeScript type mappings, and safe
+  example placeholders through `customTypes`.
+
+### Generators, reporting, and CLI
+
+- Added `generateTypes()`, `generateExample()`, and `generateDocs()` plus the
+  `envguard types`, `envguard example`, and `envguard docs` commands.
+- Generated examples and documentation redact sensitive keys and never emit
+  sensitive schema defaults.
+- Added SARIF 2.1.0 output with `envguard check --format sarif` for GitHub Code
+  Scanning and other static-analysis consumers.
+- Added repeatable `--env` layering and `--process-env` validation to `check`
+  and `diff`; real process variables override file values when both sources are
+  enabled.
+- Added live-provider-credential detection for development environments with
+  the `SECRET_LIVE_IN_DEV` warning code covering Stripe, AWS, GitHub, Slack,
+  Google, and SendGrid-shaped credentials.
+
+### Automation and distribution
+
+- Added `process-env`, multi-file `env`, and `sarif` support to the GitHub
+  Action while preserving single-pass validation.
+- Added pre-commit hook metadata for schema validation and strict env checks.
+- Added a tag-triggered release workflow that verifies tests, coverage, lint,
+  smoke behavior, and package contents before publishing with npm provenance /
+  Trusted Publishing OIDC and creating a GitHub Release.
+- Expanded TypeScript declarations for every v1.6.0 API.
+
 ## 1.5.0 - 2026-12-24
 
 - Replaced `chalk` with a built-in zero-dependency ANSI color helper

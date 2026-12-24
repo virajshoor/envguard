@@ -73,9 +73,46 @@ export interface ParseEnvOptions {
   expandVariables?: boolean;
 }
 
+export interface SchemaIncludeResolution {
+  content: string;
+  id?: string;
+  baseDir?: string;
+}
+
+export type SchemaIncludeResolver = (
+  includePath: string,
+  fromDir: string | null
+) => string | SchemaIncludeResolution;
+
+export type CustomTypeValidationResult =
+  | boolean
+  | string
+  | { valid?: boolean; reason?: string }
+  | null
+  | undefined;
+
+export type CustomTypeValidator = (
+  value: string,
+  args: readonly string[]
+) => CustomTypeValidationResult;
+
+export interface CustomTypeDefinition {
+  validate: CustomTypeValidator;
+  coerce?: (value: string, args: readonly string[]) => unknown;
+  tsType?: string;
+  example?: string;
+}
+
+export type CustomTypeMap = Record<string, CustomTypeValidator | CustomTypeDefinition>;
+
 export interface ParseSchemaOptions {
   validateDefaults?: boolean;
   maxPatternLength?: number;
+  baseDir?: string;
+  resolveInclude?: SchemaIncludeResolver;
+  maxIncludeDepth?: number;
+  rootDir?: string;
+  customTypes?: CustomTypeMap;
 }
 
 export interface EnvLine {
@@ -90,6 +127,8 @@ export function isValidEnvKey(key: unknown): key is string;
 export function parseEnvContent(content: string, options?: ParseEnvOptions): EnvMap;
 export function parseEnvLines(content: string, options?: ParseEnvOptions): EnvLine[];
 export function parseEnvFile(filePath: string, options?: ParseEnvOptions): EnvMap;
+export function parseEnvFiles(filePaths: string | readonly string[], options?: ParseEnvOptions): EnvMap;
+export function readProcessEnv(sourceEnv?: Record<string, unknown>): EnvMap;
 export function parseSchemaContent(content: string, options?: ParseSchemaOptions): Schema;
 export function parseSchemaFile(filePath: string, options?: ParseSchemaOptions): Schema;
 export function getConditions(schema: Schema): ConditionalRule[];
@@ -128,7 +167,8 @@ export type SecretResultCode =
   | 'SECRET_PROD_TEST_CREDENTIAL'
   | 'SECRET_PROD_INSECURE_HTTP'
   | 'SECRET_PEM_KEY'
-  | 'SECRET_EMPTY';
+  | 'SECRET_EMPTY'
+  | 'SECRET_LIVE_IN_DEV';
 export type ResultCode = CoreResultCode | SecretResultCode;
 export type RuleKind = 'rule' | 'conditional' | 'strict' | 'secret' | 'schema';
 export type Severity = 'info' | 'warning' | 'error';
@@ -153,7 +193,19 @@ export interface ValidateOptions {
   warnEmptySchema?: boolean;
   allowUnknown?: boolean | Iterable<string>;
   ignoreKeys?: Iterable<string>;
+  customTypes?: CustomTypeMap;
 }
+
+export interface TypeCheckOptions {
+  customTypes?: CustomTypeMap;
+}
+
+export interface CoerceOptions {
+  customTypes?: CustomTypeMap;
+  includeUnknown?: boolean;
+}
+
+export type CoercedEnv = Record<string, unknown>;
 
 export interface SecretWarningOptions {
   schema?: Schema;
@@ -162,12 +214,14 @@ export interface SecretWarningOptions {
 
 export function validate(env: EnvMap, schema: Schema, options?: ValidateOptions): ValidationResult[];
 export function validateKey(env: EnvMap, rule: SchemaRule, options?: ValidateOptions): ValidationResult;
-export function validateDefault(rule: SchemaRule): string | null;
-export function validateSchema(schema: Schema): ValidationResult[];
-export function resolveEnv(env: EnvMap, schema: Schema): EnvMap;
-export function checkType(value: string, type: string): string | null;
+export function validateDefault(rule: SchemaRule, options?: TypeCheckOptions): string | null;
+export function validateSchema(schema: Schema, options?: TypeCheckOptions): ValidationResult[];
+export function resolveEnv(env: EnvMap, schema: Schema, options?: TypeCheckOptions): EnvMap;
+export function coerceEnv(env: EnvMap, schema: Schema, options?: CoerceOptions): CoercedEnv;
+export function checkType(value: string, type: string, options?: TypeCheckOptions): string | null;
 export function parseTypeSpec(type: string): TypeSpec;
-export function validateTypeSpec(type: string, value?: string): string | null;
+export function validateTypeSpec(type: string): string | null;
+export function validateTypeSpec(type: string, value: string, options?: TypeCheckOptions): string | null;
 export function testPattern(pattern: unknown, value: unknown): boolean;
 
 export function isEmpty(value: unknown): boolean;
@@ -200,6 +254,7 @@ export function schemaFromPreset(name: unknown): string | null;
 
 export function secretWarnings(env: EnvMap, options?: SecretWarningOptions): ValidationResult[];
 export function shannonEntropy(value: unknown): number;
+export function isDevelopmentEnv(env?: Record<string, unknown>, schema?: Schema): boolean;
 
 export interface ResultSummary {
   valid: boolean;
@@ -235,6 +290,13 @@ export interface FormatOptions {
   failOnWarnings?: boolean;
 }
 
+export interface SarifFormatOptions {
+  envPath?: string;
+  schemaPath?: string;
+  failOnWarnings?: boolean;
+  pretty?: boolean;
+}
+
 export function summarizeResults(results: readonly ReportableResult[], options?: Pick<FormatOptions, 'failOnWarnings'>): ResultSummary;
 export function sanitizeResult(result: ReportableResult): SanitizedResult;
 export function sanitizeResults(results: readonly ReportableResult[]): SanitizedResult[];
@@ -244,12 +306,31 @@ export function formatResults(results: readonly ReportableResult[], options?: Fo
 export function formatSummary(results: readonly ReportableResult[], options?: FormatOptions): string;
 export function formatCompact(results: readonly ReportableResult[], options?: FormatOptions): string;
 export function formatGithubAnnotations(results: readonly ReportableResult[], options?: FormatOptions): string;
+export function formatSarif(results: readonly ReportableResult[], options?: SarifFormatOptions): string;
 export function sanitizeTerminalText(text: unknown): string;
 
 export function starterSchema(): string;
 export function looksLikeJson(value: unknown): boolean;
 export function inferType(key: string, value: unknown): string;
 export function schemaFromEnv(env: EnvMap, options?: { defaultRequired?: boolean }): string;
+
+export interface GenerateTypesOptions {
+  interfaceName?: string;
+  includeProcessEnv?: boolean;
+  customTypes?: CustomTypeMap;
+}
+
+export interface GenerateExampleOptions {
+  customTypes?: CustomTypeMap;
+}
+
+export interface GenerateDocsOptions {
+  title?: string;
+}
+
+export function generateTypes(schema: Schema, options?: GenerateTypesOptions): string;
+export function generateExample(schema: Schema, options?: GenerateExampleOptions): string;
+export function generateDocs(schema: Schema, options?: GenerateDocsOptions): string;
 
 export function isDebugEnabled(): boolean;
 export function redactError(error: unknown, context?: string): string;
@@ -267,5 +348,36 @@ export interface CheckResult {
   results: SanitizedResult[];
 }
 
+export interface CheckFilesOptions extends CheckOptions, ParseEnvOptions, ParseSchemaOptions {
+  processEnv?: boolean;
+  processEnvSource?: Record<string, unknown>;
+}
+
 export function check(env: EnvMap, schema: Schema, options?: CheckOptions): CheckResult;
-export function checkFiles(envPath: string, schemaPath: string, options?: CheckOptions & ParseEnvOptions & ParseSchemaOptions): CheckResult;
+export function checkFiles(
+  envPath: string | readonly string[] | null | undefined,
+  schemaPath: string,
+  options?: CheckFilesOptions
+): CheckResult;
+
+export interface LoadEnvOptions extends CheckFilesOptions, CoerceOptions {
+  env?: EnvMap;
+  envPath?: string | readonly string[] | null;
+  envPaths?: string | readonly string[];
+  schema?: Schema;
+  schemaPath?: string;
+}
+
+export interface EnvValidationReport {
+  results?: readonly ReportableResult[];
+  summary?: ResultSummary;
+}
+
+export class EnvValidationError extends Error {
+  code: 'ENV_VALIDATION_FAILED';
+  results: SanitizedResult[];
+  summary: ResultSummary;
+  constructor(report?: EnvValidationReport);
+}
+
+export function loadEnv(options?: LoadEnvOptions): CoercedEnv;
