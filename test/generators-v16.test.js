@@ -12,16 +12,10 @@ const {
 const { makeTempDir, writeFile, runCliInProcess, assertNotContainsSecret } = require('./helpers-v16');
 
 function compileDeclaration(t, content) {
-  const tscCheck = spawnSync('tsc', ['--version'], { encoding: 'utf8' });
-  if (tscCheck.error || tscCheck.status !== 0) {
-    t.skip('tsc is not installed in PATH');
-    return;
-  }
-
   const dir = makeTempDir(t, 'envguard-generated-tsc-');
   const declarationPath = path.join(dir, 'env.generated.d.ts');
   fs.writeFileSync(declarationPath, content, 'utf8');
-  const compile = spawnSync('tsc', ['--strict', '--noEmit', declarationPath], {
+  const compile = spawnSync(process.execPath, [require.resolve('typescript/bin/tsc'), '--strict', '--noEmit', declarationPath], {
     cwd: dir,
     encoding: 'utf8'
   });

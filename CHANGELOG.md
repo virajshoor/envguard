@@ -2,6 +2,13 @@
 
 All notable changes to envguard will be documented here.
 
+## Unreleased
+
+- Added interactive `fix`, file-backed `check --watch`, strict typo suggestions and `diff --against`.
+- Corrected negative-zero integer validation and empty enum TypeScript declarations.
+- Split validator internals, added compiler and generated-input tests, extended CI through Node 26 and added `npm run benchmark`.
+- Added migration and integration guides and moved the advanced reference to `docs/`.
+
 ## 1.6.0 - 2026-12-24
 
 ### Environment loading and schema composition
