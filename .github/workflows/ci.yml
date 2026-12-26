@@ -18,6 +18,8 @@ jobs:
           - 18
           - 20
           - 22
+          - 24
+          - 26
 
     steps:
       - name: Check out repository
@@ -109,7 +111,6 @@ jobs:
             --strict \
             --secrets
           (cd "$RUNNER_TEMP/envguard-consumer" && node --input-type=module -e "import { check, parseEnvContent, parseSchemaContent } from '@virajshoor/envguard'; const r = check(parseEnvContent('PORT=3000'), parseSchemaContent('PORT:port:required:Port')); if (!r.valid) process.exit(1);")
-          npm install --no-save --prefix "$RUNNER_TEMP/envguard-consumer" typescript
           cat <<'EOF' > "$RUNNER_TEMP/envguard-consumer/consumer.ts"
           import { check, formatJson, parseEnvContent, parseSchemaContent, SCHEMA_CONDITIONS } from '@virajshoor/envguard';
           import { parseEnvContent as parseSub } from '@virajshoor/envguard/parser';
@@ -121,4 +122,4 @@ jobs:
           const out = formatJson(report.results, { failOnWarnings: true });
           void [env2, conds, out];
           EOF
-          "$RUNNER_TEMP/envguard-consumer/node_modules/.bin/tsc" --strict --noEmit --module node16 --moduleResolution node16 "$RUNNER_TEMP/envguard-consumer/consumer.ts"
+          ./node_modules/.bin/tsc --strict --noEmit --module node16 --moduleResolution node16 "$RUNNER_TEMP/envguard-consumer/consumer.ts"

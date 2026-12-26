@@ -16,14 +16,16 @@
     "CHANGELOG.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
-    "LICENSE"
+    "LICENSE",
+    "docs/"
   ],
   "scripts": {
     "test": "node --test",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-lines=95 --test-coverage-branches=90 --test-coverage-functions=95 --test-coverage-exclude='test/**' --test-coverage-exclude='examples/**'",
-    "lint": "eslint --max-warnings=0 bin lib test && node -e \"const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const walk=(dir)=>fs.readdirSync(dir,{withFileTypes:true}).flatMap((entry)=>entry.isDirectory()?walk(path.join(dir,entry.name)):entry.isFile()&&entry.name.endsWith('.js')?[path.join(dir,entry.name)]:[]);for(const dir of ['bin','lib','test'])for(const file of walk(dir))cp.execFileSync(process.execPath,['--check',file],{stdio:'inherit'})\"",
+    "lint": "eslint --max-warnings=0 bin lib test scripts && node scripts/check-syntax.js",
     "smoke": "node bin/envguard.js check --env examples/.env.example --schema examples/.env.schema.example --strict --secrets",
-    "pack:dry": "npm pack --dry-run"
+    "pack:dry": "npm pack --dry-run",
+    "benchmark": "node scripts/benchmark.js"
   },
   "keywords": [
     "env",
@@ -56,7 +58,8 @@
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "eslint": "^9.39.5",
-    "globals": "^17.11.0"
+    "globals": "^17.11.0",
+    "typescript": "^5.9.3"
   },
   "exports": {
     ".": {

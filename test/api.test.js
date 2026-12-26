@@ -158,13 +158,7 @@ test('subpath declaration files exist and declare exactly their runtime exports'
   }
 });
 
-test('TypeScript consumer compiles cleanly with --strict --module node16 when tsc is available', (t) => {
-  const tscCheck = spawnSync('tsc', ['--version'], { encoding: 'utf8' });
-  if (tscCheck.status !== 0) {
-    t.skip('tsc is not installed in PATH');
-    return;
-  }
-
+test('TypeScript consumer compiles cleanly with --strict --module node16', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'envguard-ts-consumer-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -244,7 +238,7 @@ test('TypeScript consumer compiles cleanly with --strict --module node16 when ts
     ''
   ].join('\n'), 'utf8');
 
-  const compile = spawnSync('tsc', [
+  const compile = spawnSync(process.execPath, [require.resolve('typescript/bin/tsc'),
     '--strict',
     '--noEmit',
     '--module',
