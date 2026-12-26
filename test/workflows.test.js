@@ -140,9 +140,10 @@ test('watch handles missing files, layered edits, included schemas and atomic re
   writeFile(cwd, 'base', 'PORT=3000');
   writeFile(cwd, '.env.schema', '@include:./shared');
   writeFile(cwd, 'shared', 'PORT:port:required:Port');
-  const child = spawn(process.execPath, [bin, 'check', '--env', 'base', '--env', 'local', '--watch', '--format', 'compact'], { cwd });
+  const child = spawn(process.execPath, [bin, 'check', '--env', 'base', '--env', 'local', '--watch', '--no-color', '--format', 'compact'], { cwd });
   t.after(() => child.kill());
   async function expectOutput(stream, pattern) {
+    t.diagnostic(`Waiting for ${pattern}`);
     let output = '';
     while (!pattern.test(output)) output += (await once(stream, 'data'))[0];
   }
