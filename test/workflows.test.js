@@ -141,21 +141,28 @@ test('watch handles missing files, layered edits, included schemas and atomic re
   writeFile(cwd, '.env.schema', '@include:./shared');
   writeFile(cwd, 'shared', 'PORT:port:required:Port');
   const child = spawn(process.execPath, [bin, 'check', '--env', 'base', '--env', 'local', '--watch', '--no-color', '--format', 'compact'], { cwd });
-  t.after(() => child.kill());
+  const closed = once(child, 'close');
+  const signal = AbortSignal.timeout(15000);
   async function expectOutput(stream, pattern) {
     t.diagnostic(`Waiting for ${pattern}`);
     let output = '';
-    while (!pattern.test(output)) output += (await once(stream, 'data'))[0];
+    while (!pattern.test(output)) output += (await once(stream, 'data', { signal }))[0];
   }
-  await expectOutput(child.stderr, /local/);
-  writeFile(cwd, 'local', 'PORT=bad');
-  await expectOutput(child.stdout, /FAIL PORT/);
-  writeFile(cwd, 'shared', 'PORT:string:required:Port');
-  await expectOutput(child.stdout, /PASS PORT/);
-  fs.renameSync(writeFile(cwd, 'new', 'X:string:required:X'), path.join(cwd, '.env.schema'));
-  await expectOutput(child.stdout, /FAIL X/);
-  writeFile(cwd, 'base', 'X=ok');
-  await expectOutput(child.stdout, /PASS X/);
+  try {
+    await expectOutput(child.stderr, /local/);
+    writeFile(cwd, 'local', 'PORT=bad');
+    await expectOutput(child.stdout, /FAIL PORT/);
+    writeFile(cwd, 'shared', 'PORT:string:required:Port');
+    await expectOutput(child.stdout, /PASS PORT/);
+    fs.renameSync(writeFile(cwd, 'new', 'X:string:required:X'), path.join(cwd, '.env.schema'));
+    await expectOutput(child.stdout, /FAIL X/);
+    writeFile(cwd, 'base', 'X=ok');
+    await expectOutput(child.stdout, /PASS X/);
+  } finally {
+    // Windows holds a directory lock while the watcher uses it as its cwd.
+    child.kill();
+    await closed;
+  }
 });
 
 test('fix detects changes made during confirmation and refuses invalid schemas', async t => {
